@@ -18,6 +18,10 @@ La interfaz usa el Apps Script indicado en `static/config.js`. Para evitar el bl
 
 Las solicitudes de profesores se envían con el nombre y apellido ingresados. No se envían tokens ni datos de autenticación de Google.
 
+## Notificaciones en la app
+
+La campanita avisa cuando cambia el estado o los datos de una reserva y recuerda las reservas aprobadas el día anterior y el mismo día. Se guardan en el navegador y se generan al abrir o usar la app; no son notificaciones push ni correo y no se sincronizan entre dispositivos. Como el acceso usa solo el nombre ingresado, estas notificaciones locales no verifican la identidad del profesor.
+
 ## Reglas que impone el Apps Script actual
 
 - Solo se muestra la Sala de Biblioteca.
