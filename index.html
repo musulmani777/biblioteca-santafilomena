@@ -124,16 +124,44 @@
 
     .app-shell[hidden], .gate[hidden] { display: none; }
     header {
+      position: relative; z-index: 5;
       background: #fff; border-bottom: 1px solid var(--line);
       padding: 16px max(20px, calc((100% - 1160px) / 2));
     }
-    .header-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .header-inner { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
     .brand { display: flex; align-items: center; gap: 12px; }
     .brand-logo { display: block; width: 46px; height: 46px; border-radius: 50%; object-fit: contain; }
     header h1 { margin: 0; font-size: 19px; line-height: 1.2; }
     header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
     .header-actions { display: flex; align-items: center; gap: 12px; }
     .signed-name { color: var(--muted); font-size: 13px; }
+    .notification-toggle {
+      position: relative; display: grid; place-items: center; width: 40px; height: 40px;
+      border: 1px solid var(--line); border-radius: 50%; color: var(--pink-dark); background: #fff;
+    }
+    .notification-toggle:hover { background: var(--pink-soft); }
+    .notification-toggle svg { width: 20px; height: 20px; }
+    .notification-count {
+      position: absolute; top: -5px; right: -5px; display: grid; place-items: center;
+      min-width: 19px; height: 19px; padding: 0 5px; border: 2px solid #fff;
+      border-radius: 999px; background: var(--red-ink); color: #fff; font-size: 10px; font-weight: 800;
+    }
+    .notification-count[hidden], .notifications-panel[hidden] { display: none; }
+    .notifications-panel {
+      position: absolute; top: calc(100% + 12px); right: 0; z-index: 10;
+      width: min(390px, calc(100vw - 24px)); max-height: min(480px, 70vh); overflow-y: auto;
+      padding: 16px; border: 1px solid var(--line); border-radius: 14px;
+      background: #fff; box-shadow: 0 14px 36px #47283a24;
+    }
+    .notifications-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+    .notifications-heading h2 { margin: 0; font-size: 17px; }
+    .notifications-heading .link-button { padding: 6px 8px; font-size: 11px; }
+    .notification-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+    .notification-item { padding: 11px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+    .notification-item.unread { border-color: #efc5d8; background: var(--pink-soft); }
+    .notification-item h3 { margin: 0; font-size: 13px; }
+    .notification-item p { margin: 5px 0 0; color: var(--muted); font-size: 12px; white-space: pre-line; }
+    .notification-item time { display: block; margin-top: 7px; color: var(--muted); font-size: 10px; }
     .link-button {
       border: 1px solid var(--line); border-radius: 8px; padding: 7px 11px;
       color: var(--pink-dark); background: white; font-size: 13px; font-weight: 700;
@@ -243,6 +271,7 @@
       .header-inner { align-items: flex-start; }
       header h1 { font-size: 16px; }
       .signed-name { display: none; }
+      .notifications-panel { position: fixed; top: 78px; right: 12px; width: min(390px, calc(100vw - 48px)); }
       main { width: calc(100% - 22px); margin-top: 18px; }
       .schedule-controls, .form-grid { grid-template-columns: 1fr; }
       .field.full { grid-column: auto; }
@@ -296,8 +325,23 @@
         </div>
         <div class="header-actions">
           <span id="signed-name" class="signed-name"></span>
+          <button type="button" class="notification-toggle" id="notification-toggle" aria-label="Notificaciones" aria-expanded="false" aria-controls="notifications-panel">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path>
+              <path d="M10 21h4"></path>
+            </svg>
+            <span id="notification-count" class="notification-count" aria-hidden="true" hidden></span>
+          </button>
           <button type="button" class="link-button" id="logout-button">Cambiar nombre</button>
         </div>
+        <section id="notifications-panel" class="notifications-panel" aria-labelledby="notifications-title" hidden>
+          <div class="notifications-heading">
+            <h2 id="notifications-title">Notificaciones</h2>
+            <button type="button" class="link-button" id="mark-notifications-read">Marcar todas como leídas</button>
+          </div>
+          <ul id="notifications-list" class="notification-list" aria-live="polite"></ul>
+          <p id="notifications-empty" class="empty-state">No tienes notificaciones por ahora.</p>
+        </section>
       </div>
     </header>
     <main>
@@ -406,6 +450,6 @@
   </div>
 
   <script src="./static/config.js?v=8" defer></script>
-  <script src="./app.js?v=9" defer></script>
+  <script src="./app.js?v=11" defer></script>
 </body>
 </html>
