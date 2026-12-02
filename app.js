@@ -5,6 +5,8 @@
   const CONFIG = window.BIBLIOTECA_CONFIG || {};
   const PROFILE = "BIBLIOTECA";
   const CANCELLATION_KEY_PREFIX = "biblioteca-cancel-key:";
+  const NOTIFICATION_STORAGE_PREFIX = "biblioteca-notifications:";
+  const NOTIFICATION_LIMIT = 50;
   const API_RESPONSE_TYPE = "biblioteca-api-response";
   const API_TIMEOUT_MS = 30000;
   const MEETING_BLOCK = 9;
@@ -35,7 +37,10 @@
     refreshId: 0,
     availabilityId: 0,
     submitting: false,
-    cancelKeys: {}
+    cancelKeys: {},
+    notifications: [],
+    notificationSnapshots: {},
+    notificationSnapshotInitialized: false
   };
   let refreshTimer = null;
   const weekdays = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
@@ -66,6 +71,218 @@
     return new Intl.DateTimeFormat("es-CL", {
       weekday: "long", day: "numeric", month: "long", year: "numeric"
     }).format(new Date(`${dateString}T12:00:00`));
+  }
+
+  function offsetDateString(dateString, offset) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateString || ""));
+    if (!match) return "";
+    const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + offset));
+    return [
+      date.getUTCFullYear(),
+      String(date.getUTCMonth() + 1).padStart(2, "0"),
+      String(date.getUTCDate()).padStart(2, "0")
+    ].join("-");
+  }
+
+  function notificationStorageKey() {
+    return `${NOTIFICATION_STORAGE_PREFIX}${encodeURIComponent(state.name.trim().toLocaleLowerCase("es-CL"))}`;
+  }
+
+  function renderNotifications() {
+    const list = $("#notifications-list");
+    const empty = $("#notifications-empty");
+    const unread = state.notifications.filter((notification) => !notification.read).length;
+    const count = $("#notification-count");
+    const toggle = $("#notification-toggle");
+
+    count.textContent = unread > 99 ? "99+" : String(unread);
+    count.hidden = unread === 0;
+    toggle.setAttribute("aria-label", unread
+      ? `Notificaciones, ${unread} sin leer`
+      : "Notificaciones");
+    empty.hidden = state.notifications.length > 0;
+    list.replaceChildren();
+
+    state.notifications.forEach((notification) => {
+      const item = document.createElement("li");
+      item.className = `notification-item${notification.read ? "" : " unread"}`;
+      const title = document.createElement("h3");
+      title.textContent = notification.title;
+      const message = document.createElement("p");
+      message.textContent = notification.message;
+      const time = document.createElement("time");
+      time.dateTime = notification.createdAt;
+      const createdAt = new Date(notification.createdAt);
+      time.textContent = Number.isNaN(createdAt.getTime())
+        ? ""
+        : new Intl.DateTimeFormat("es-CL", { dateStyle: "short", timeStyle: "short" }).format(createdAt);
+      item.append(title, message, time);
+      list.append(item);
+    });
+  }
+
+  function loadNotificationStore() {
+    state.notifications = [];
+    state.notificationSnapshots = {};
+    state.notificationSnapshotInitialized = false;
+    try {
+      const stored = window.localStorage.getItem(notificationStorageKey());
+      if (!stored) {
+        renderNotifications();
+        return;
+      }
+      const parsed = JSON.parse(stored);
+      if (!parsed || !Array.isArray(parsed.notifications)
+        || !parsed.snapshots || typeof parsed.snapshots !== "object" || Array.isArray(parsed.snapshots)) {
+        throw new Error("El formato guardado no es válido.");
+      }
+      state.notifications = parsed.notifications
+        .filter((notification) => notification
+          && typeof notification.id === "string"
+          && typeof notification.title === "string"
+          && typeof notification.message === "string"
+          && typeof notification.createdAt === "string")
+        .map((notification) => ({ ...notification, read: Boolean(notification.read) }))
+        .slice(0, NOTIFICATION_LIMIT);
+      state.notificationSnapshots = parsed.snapshots;
+      state.notificationSnapshotInitialized = parsed.initialized === true;
+    } catch (error) {
+      console.error("No se pudieron cargar las notificaciones guardadas:", error);
+    }
+    renderNotifications();
+  }
+
+  function saveNotificationStore() {
+    try {
+      window.localStorage.setItem(notificationStorageKey(), JSON.stringify({
+        notifications: state.notifications,
+        snapshots: state.notificationSnapshots,
+        initialized: state.notificationSnapshotInitialized
+      }));
+    } catch (error) {
+      console.error("No se pudieron guardar las notificaciones:", error);
+    }
+  }
+
+  function addNotification(notification) {
+    if (state.notifications.some((item) => item.id === notification.id)) return;
+    state.notifications.unshift({
+      ...notification,
+      createdAt: new Date().toISOString(),
+      read: false
+    });
+    state.notifications = state.notifications.slice(0, NOTIFICATION_LIMIT);
+  }
+
+  function reservationSummary(reservation) {
+    const block = blockDetails(reservation.b);
+    const time = block ? `${block[0]}–${block[1]}` : `Bloque ${reservation.b}`;
+    return `${reservation.curso || "Sala de Biblioteca"} · ${formatDate(reservation.f)} · ${time}`;
+  }
+
+  function reservationSnapshot(reservation) {
+    return {
+      status: canonicalStatus(reservation.est),
+      details: JSON.stringify([
+        String(reservation.f || ""),
+        Number(reservation.b),
+        String(reservation.curso || ""),
+        String(reservation.asig || ""),
+        Number(reservation.pcs)
+      ]),
+      response: String(reservation.respuesta || "")
+    };
+  }
+
+  function syncReservationNotifications(reservations) {
+    const today = localDateString();
+    const previousSnapshots = state.notificationSnapshots;
+    const snapshots = { ...previousSnapshots };
+
+    reservations.forEach((reservation) => {
+      const id = String(reservation.id || "");
+      if (!id) return;
+
+      const current = reservationSnapshot(reservation);
+      const previous = previousSnapshots[id];
+      if (state.notificationSnapshotInitialized && previous) {
+        if (previous.status !== current.status) {
+          const title = current.status === "Aprobada" ? "Reserva aprobada"
+            : current.status === "Rechazada" ? "Reserva rechazada"
+              : current.status === "Cancelada" ? "Reserva cancelada"
+                : "Estado de reserva actualizado";
+          const response = current.response ? `\n${current.response}` : "";
+          addNotification({
+            id: `status:${id}:${previous.status}:${current.status}:${current.response}`,
+            type: "change",
+            reservationId: id,
+            title,
+            message: `${reservationSummary(reservation)}.${response}`
+          });
+        } else if (previous.details !== current.details) {
+          addNotification({
+            id: `details:${id}:${current.details}`,
+            type: "change",
+            reservationId: id,
+            title: "Reserva modificada",
+            message: `Se actualizaron los datos de tu reserva: ${reservationSummary(reservation)}.`
+          });
+        } else if (previous.response !== current.response && current.response) {
+          addNotification({
+            id: `response:${id}:${current.response}`,
+            type: "change",
+            reservationId: id,
+            title: "Nueva observación de tu reserva",
+            message: current.response
+          });
+        }
+      }
+      snapshots[id] = current;
+
+      state.notifications = state.notifications.filter((notification) =>
+        notification.type !== "reminder"
+        || notification.reservationId !== id
+        || (current.status === "Aprobada" && notification.reservationDate === reservation.f));
+
+      if (current.status !== "Aprobada" || !/^\d{4}-\d{2}-\d{2}$/.test(String(reservation.f || ""))) return;
+      const summary = reservationSummary(reservation);
+      if (today === offsetDateString(reservation.f, -1)) {
+        addNotification({
+          id: `reminder:${id}:day-before:${reservation.f}`,
+          type: "reminder",
+          reservationId: id,
+          reservationDate: reservation.f,
+          title: "Mañana tienes una reserva",
+          message: `Prepárate para tu reserva: ${summary}.`
+        });
+      }
+      if (today === reservation.f) {
+        addNotification({
+          id: `reminder:${id}:day-of:${reservation.f}`,
+          type: "reminder",
+          reservationId: id,
+          reservationDate: reservation.f,
+          title: "Hoy tienes una reserva",
+          message: `Recuerda tu reserva de hoy: ${summary}.`
+        });
+      }
+    });
+
+    state.notificationSnapshots = snapshots;
+    state.notificationSnapshotInitialized = true;
+    saveNotificationStore();
+    renderNotifications();
+  }
+
+  function markNotificationsAsRead() {
+    state.notifications = state.notifications.map((notification) => ({ ...notification, read: true }));
+    saveNotificationStore();
+    renderNotifications();
+  }
+
+  function closeNotifications() {
+    $("#notifications-panel").hidden = true;
+    $("#notification-toggle").setAttribute("aria-expanded", "false");
   }
 
   function setMessage(element, text, kind = "") {
@@ -186,6 +403,10 @@
 
   function clearIdentity(message = "") {
     if (refreshTimer) window.clearInterval(refreshTimer);
+    closeNotifications();
+    state.notifications = [];
+    state.notificationSnapshots = {};
+    state.notificationSnapshotInitialized = false;
     state.firstName = "";
     state.surname = "";
     state.name = "";
@@ -200,6 +421,7 @@
     state.firstName = firstName;
     state.surname = surname;
     state.name = `${firstName} ${surname}`;
+    loadNotificationStore();
     gate.hidden = true;
     appShell.hidden = false;
     $("#signed-name").textContent = state.name;
@@ -218,10 +440,12 @@
 
   function applyList(data) {
     state.occupied = Array.isArray(data.ocupados) ? data.ocupados : [];
-    state.reservations = Array.isArray(data.reservas)
+    const reservations = Array.isArray(data.reservas)
       ? data.reservas.filter((reservation) =>
         String(reservation.perfil || "").toUpperCase() === PROFILE)
       : [];
+    syncReservationNotifications(reservations);
+    state.reservations = reservations;
     state.holidays = Array.isArray(data.feriados) ? data.feriados : [];
   }
 
@@ -765,6 +989,20 @@
   $("#previous-month").addEventListener("click", () => changeMonth(-1));
   $("#next-month").addEventListener("click", () => changeMonth(1));
   $("#refresh-history").addEventListener("click", refreshApp);
+  $("#notification-toggle").addEventListener("click", () => {
+    const panel = $("#notifications-panel");
+    const opening = panel.hidden;
+    panel.hidden = !opening;
+    $("#notification-toggle").setAttribute("aria-expanded", String(opening));
+  });
+  $("#mark-notifications-read").addEventListener("click", markNotificationsAsRead);
+  document.addEventListener("click", (event) => {
+    if (!$("#notifications-panel").contains(event.target)
+      && !$("#notification-toggle").contains(event.target)) closeNotifications();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeNotifications();
+  });
 
   $("#request-form").addEventListener("submit", async (event) => {
     event.preventDefault();
