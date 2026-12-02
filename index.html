@@ -42,7 +42,6 @@
       outline-offset: 2px;
     }
 
-
     .gate {
       min-height: 100vh;
       display: grid;
@@ -123,7 +122,6 @@
     .error-text { min-height: 22px; margin: 8px 0 0; color: var(--red-ink); font-size: 13px; }
     .privacy-note { margin: 14px 5px 0; color: var(--muted); font-size: 12px; }
 
-
     .app-shell[hidden], .gate[hidden] { display: none; }
     header {
       background: #fff; border-bottom: 1px solid var(--line);
@@ -155,6 +153,7 @@
     .section-heading h3 { margin: 0; }
     .section-heading p { color: var(--muted); font-size: 13px; margin: 3px 0 0; }
     .field { display: grid; gap: 5px; }
+    .field[hidden] { display: none; }
     .field input, .field select, .field textarea { margin: 0; }
     textarea { min-height: 76px; resize: vertical; }
     .calendar-panel { padding: 21px; }
@@ -200,6 +199,7 @@
     .block-status.available { color: var(--green-ink); }
     .block-status.pending { color: var(--yellow-ink); }
     .block-status.unavailable { color: var(--red-ink); }
+    .selection-summary { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
     .availability-card { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 11px; }
     .room-name { font-weight: 750; }
     .badge { display: inline-flex; align-items: center; border-radius: 999px; padding: 5px 10px; font-size: 12px; font-weight: 750; white-space: nowrap; }
@@ -209,6 +209,10 @@
     .badge.cancelled { color: #665765; background: #f0e9ee; }
     .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
     .field.full { grid-column: 1 / -1; }
+    .selected-courses-list { display: grid; gap: 9px; }
+    .selected-course-field { display: grid; gap: 5px; border: 1px solid var(--line); border-radius: 10px; padding: 11px; background: #fffafd; }
+    .selected-course-field label { font-size: 13px; font-weight: 700; }
+    .selected-course-time { color: var(--muted); font-size: 11px; }
     input:read-only { background: #fff7fa; color: var(--muted); }
     .submit-row { display: flex; align-items: center; gap: 11px; margin-top: 14px; }
     .primary:disabled { cursor: not-allowed; background: #d4b8c6; }
@@ -283,7 +287,6 @@
     </div>
   </section>
 
-
   <div id="app-shell" class="app-shell" hidden>
     <header>
       <div class="header-inner">
@@ -300,7 +303,7 @@
     <main>
       <div class="intro">
         <h2>Reserva la Sala de Biblioteca</h2>
-        <p>Elige una fecha en el calendario y revisa el horario antes de enviar la solicitud.</p>
+        <p>Elige una fecha y selecciona uno o varios bloques disponibles. Indica el curso correspondiente a cada bloque.</p>
       </div>
       <div class="layout">
         <div class="column">
@@ -326,26 +329,37 @@
             <div class="schedule-controls">
               <div class="field">
                 <span class="field-label">Bloques horarios</span>
+                <p class="help">Puedes marcar varios bloques. Cada uno tendrá su propio curso.</p>
                 <div id="blocks-grid" class="blocks-grid" role="group" aria-label="Bloques horarios"></div>
+                <p id="selection-summary" class="selection-summary" aria-live="polite">Selecciona una fecha para consultar los horarios.</p>
               </div>
             </div>
             <div id="availability-card" aria-live="polite"><p class="empty-state">Selecciona una fecha para consultar disponibilidad.</p></div>
             <p id="availability-message" class="message" role="status"></p>
           </section>
           <section class="panel">
-            <h3>Datos de la clase</h3>
+            <h3 id="activity-heading">Datos de la clase</h3>
             <form id="request-form">
               <div class="form-grid">
-                <div class="field">
-                  <label for="course">Curso o grupo</label>
-                  <input id="course" maxlength="12" placeholder="Ej. 2.º B" required>
+                <div class="field full" id="selected-courses-field" hidden>
+                  <span class="field-label">Curso o actividad de cada bloque</span>
+                  <div id="selected-courses-list" class="selected-courses-list"></div>
+                  <p class="help">Cada bloque se enviará como una solicitud independiente.</p>
                 </div>
                 <div class="field">
-                  <label for="students">Cantidad aproximada de alumnos</label>
+                  <label id="students-label" for="students">Cantidad aproximada de alumnos</label>
                   <input id="students" type="number" min="1" max="30" required>
                 </div>
+                <div class="field" id="subject-field">
+                  <label for="department">Asignatura</label>
+                  <input id="department" maxlength="120" placeholder="Ej. Lenguaje, Ciencias o PIE" required>
+                </div>
+                <div class="field" id="oa-field">
+                  <label for="oa">OA a trabajar (opcional)</label>
+                  <input id="oa" maxlength="240" placeholder="Ej. OA 4: ...">
+                </div>
                 <div class="field full">
-                  <label for="reason">Motivo de la reserva</label>
+                  <label id="reason-label" for="reason">Motivo de la reserva</label>
                   <textarea id="reason" maxlength="300" placeholder="Describe brevemente la actividad" required></textarea>
                 </div>
                 <div class="field full">
@@ -369,10 +383,6 @@
                 <label for="teacher-name">Nombre completo</label>
                 <input id="teacher-name" autocomplete="name" maxlength="120" readonly required>
               </div>
-              <div class="field full">
-                <label for="department">Departamento o asignatura</label>
-                <input id="department" maxlength="120" required>
-              </div>
             </div>
             <p class="help">Nombre ingresado para identificar tus solicitudes.</p>
           </section>
@@ -395,8 +405,7 @@
     </main>
   </div>
 
-
-  <script src="./static/config.js?v=7" defer></script>
-  <script src="./app.js?v=7" defer></script>
+  <script src="./static/config.js?v=8" defer></script>
+  <script src="./app.js?v=9" defer></script>
 </body>
 </html>
