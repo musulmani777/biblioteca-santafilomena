@@ -21,6 +21,8 @@ Las solicitudes de profesores se envían con el nombre y apellido ingresados. No
 ## Reglas que impone el Apps Script actual
 
 - Solo se muestra la Sala de Biblioteca.
-- Se usan los ocho bloques de 45 minutos definidos en `BLOQUES` dentro de Apps Script.
+- Se pueden seleccionar varios bloques para una misma fecha; cada uno se envía como una solicitud independiente con su propio curso o actividad.
+- Los bloques 1–8 son clases de 45 minutos y el bloque 9 es para reuniones y talleres.
+- Un bloque solo se puede reservar una vez por fecha.
 - Las solicitudes requieren al menos cinco días hábiles de anticipación y hasta 30 alumnos.
 - El acceso de profesores no requiere token; crear, listar y cancelar reservas usa el nombre y apellido ingresados.
