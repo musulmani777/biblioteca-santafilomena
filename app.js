@@ -7,11 +7,13 @@
   const CANCELLATION_KEY_PREFIX = "biblioteca-cancel-key:";
   const API_RESPONSE_TYPE = "biblioteca-api-response";
   const API_TIMEOUT_MS = 30000;
+  const MEETING_BLOCK = 9;
   const BLOCKS = [
     ["08:00", "08:45"], ["08:45", "09:30"],
-    ["09:45", "10:30"], ["10:30", "11:15"],
-    ["11:30", "12:15"], ["12:15", "13:00"],
-    ["14:00", "14:45"], ["14:45", "15:30"]
+    ["09:50", "10:35"], ["10:35", "11:20"],
+    ["11:40", "12:25"], ["12:25", "13:10"],
+    ["13:55", "14:40"], ["14:40", "15:25"],
+    ["15:30", "17:00"]
   ];
   const gate = $("#gate");
   const appShell = $("#app-shell");
@@ -21,7 +23,8 @@
     surname: "",
     name: "",
     selectedDate: "",
-    selectedBlock: 0,
+    selectedBlocks: [],
+    blockCourses: {},
     availabilityLoaded: false,
     availabilityError: false,
     calendarMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
@@ -31,6 +34,7 @@
     selectedRoom: false,
     refreshId: 0,
     availabilityId: 0,
+    submitting: false,
     cancelKeys: {}
   };
   let refreshTimer = null;
@@ -77,7 +81,7 @@
     const messages = {
       nombre_requerido: "Ingresa tu nombre y apellido.",
       bloque_ocupado: "Ese bloque ya fue solicitado. Elige otro.",
-      datos_invalidos: "Revisa la fecha, el curso y la cantidad de alumnos.",
+      datos_invalidos: "Revisa la fecha, la actividad, la asignatura y la cantidad de personas.",
       plazo_5_dias: "Las solicitudes deben hacerse con al menos 5 días hábiles.",
       id_no_encontrado: "No se encontró esa reserva.",
       no_permitido: "No puedes modificar esta reserva.",
@@ -288,7 +292,7 @@
       button.setAttribute("aria-label", formatDate(dateString));
       button.textContent = String(dayNumber);
       button.disabled = dateString < earliest || date.getDay() === 0 || date.getDay() === 6
-        || state.holidays.includes(dateString);
+        || state.holidays.includes(dateString) || state.submitting;
       if (dateString === state.selectedDate) {
         button.classList.add("selected");
         button.setAttribute("aria-selected", "true");
@@ -318,44 +322,109 @@
   }
 
   function selectDate(dateString) {
+    if (state.submitting) return;
     state.selectedDate = dateString;
-    state.selectedBlock = 0;
+    state.selectedBlocks = [];
+    state.blockCourses = {};
+    state.availabilityId += 1;
     state.availabilityLoaded = false;
     state.availabilityError = false;
     state.calendarMonth = new Date(`${dateString}T12:00:00`);
     state.calendarMonth.setDate(1);
     setDateSummary();
+    renderSelectedBlockCourses();
+    renderAvailability();
     refreshApp();
   }
 
   function changeMonth(offset) {
+    if (state.submitting) return;
     state.calendarMonth.setMonth(state.calendarMonth.getMonth() + offset);
     if (state.selectedDate
         && (state.calendarMonth.getFullYear() !== Number(state.selectedDate.slice(0, 4))
           || state.calendarMonth.getMonth() !== Number(state.selectedDate.slice(5, 7)) - 1)) {
       state.selectedDate = "";
-      state.selectedBlock = 0;
+      state.selectedBlocks = [];
+      state.blockCourses = {};
+      state.availabilityId += 1;
       state.availabilityLoaded = false;
       state.availabilityError = false;
       setDateSummary();
+      renderSelectedBlockCourses();
+      renderAvailability();
     }
     refreshApp();
   }
 
   function showNoDateSelected() {
     state.selectedRoom = false;
-    state.selectedBlock = 0;
+    state.selectedBlocks = [];
+    state.blockCourses = {};
     $("#submit-button").disabled = true;
     renderBlocks();
+    renderSelectedBlockCourses();
     const message = document.createElement("p");
     message.className = "empty-state";
-    message.textContent = "Selecciona una fecha disponible para consultar el bloque.";
+    message.textContent = "Selecciona una fecha para consultar los bloques disponibles.";
     $("#availability-card").replaceChildren(message);
     setMessage($("#availability-message"), "");
   }
 
   function blockDetails(blockNumber) {
     return BLOCKS[Number(blockNumber) - 1] || null;
+  }
+
+  function updateReservationFields() {
+    const hasClasses = state.selectedBlocks.some((number) => number !== MEETING_BLOCK);
+    const hasMeeting = state.selectedBlocks.includes(MEETING_BLOCK);
+    $("#activity-heading").textContent = hasClasses && hasMeeting ? "Datos de las clases y reuniones"
+      : hasMeeting ? "Datos de la reunión o taller"
+        : hasClasses ? "Datos de la clase" : "Datos de la reserva";
+    $("#students-label").textContent = hasClasses && hasMeeting ? "Cantidad aproximada de alumnos o participantes"
+      : hasMeeting ? "Cantidad de participantes" : "Cantidad aproximada de alumnos";
+    $("#subject-field").hidden = !hasClasses;
+    $("#department").required = hasClasses;
+    $("#oa-field").hidden = !hasClasses;
+    $("#reason-label").textContent = hasClasses ? "Motivo de la reserva" : "Detalles adicionales (opcional)";
+    $("#reason").placeholder = hasClasses ? "Describe brevemente la actividad" : "Agrega detalles si son necesarios";
+    $("#reason").required = hasClasses;
+  }
+
+  function renderSelectedBlockCourses() {
+    const field = $("#selected-courses-field");
+    const list = $("#selected-courses-list");
+    list.replaceChildren();
+    field.hidden = !state.selectedBlocks.length;
+
+    state.selectedBlocks.forEach((number) => {
+      const block = blockDetails(number);
+      if (!block) return;
+      const entry = document.createElement("div");
+      entry.className = "selected-course-field";
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.id = `course-block-${number}`;
+      input.type = "text";
+      input.maxLength = number === MEETING_BLOCK ? 120 : 12;
+      input.required = true;
+      input.autocomplete = "off";
+      input.placeholder = number === MEETING_BLOCK ? "Ej. Reunión PIE" : "Ej. 2.º B";
+      input.value = state.blockCourses[number] || "";
+      label.htmlFor = input.id;
+      label.textContent = number === MEETING_BLOCK
+        ? `Bloque ${number} · Nombre de la reunión o taller`
+        : `Bloque ${number} · Curso o grupo`;
+      const time = document.createElement("span");
+      time.className = "selected-course-time";
+      time.textContent = `${block[0]}–${block[1]}`;
+      input.addEventListener("input", () => {
+        state.blockCourses[number] = input.value;
+      });
+      entry.append(label, time, input);
+      list.append(entry);
+    });
+
+    updateReservationFields();
   }
 
   function renderBlocks() {
@@ -367,18 +436,18 @@
       return { hours, number, reservation, status: reservation ? canonicalStatus(reservation.est) : "Disponible" };
     });
     const available = blocks.filter((block) => !block.reservation);
-    if (state.availabilityLoaded && !available.some((block) => block.number === state.selectedBlock)) {
-      state.selectedBlock = available.length ? available[0].number : 0;
-    }
 
     blocks.forEach(({ hours, number, reservation, status }) => {
       const button = document.createElement("button");
       button.type = "button";
-      button.className = `time-block${number === state.selectedBlock ? " selected" : ""}`;
-      button.disabled = !state.selectedDate || !state.availabilityLoaded || Boolean(reservation);
-      button.setAttribute("aria-label", `Bloque ${number}, ${hours[0]} a ${hours[1]}, ${!state.selectedDate ? "elige fecha" : state.availabilityError ? "disponibilidad sin confirmar" : !state.availabilityLoaded ? "consultando disponibilidad" : reservation ? status : "Disponible"}`);
+      const selected = state.selectedBlocks.includes(number);
+      button.className = `time-block${selected ? " selected" : ""}`;
+      button.disabled = state.submitting || !state.selectedDate || !state.availabilityLoaded || Boolean(reservation);
+      const purpose = number === MEETING_BLOCK ? ", reuniones y talleres" : "";
+      button.setAttribute("aria-pressed", String(selected));
+      button.setAttribute("aria-label", `Bloque ${number}, ${hours[0]} a ${hours[1]}${purpose}, ${!state.selectedDate ? "elige fecha" : state.availabilityError ? "disponibilidad sin confirmar" : !state.availabilityLoaded ? "consultando disponibilidad" : reservation ? status : selected ? "Disponible, seleccionado" : "Disponible"}`);
       const time = document.createElement("span");
-      time.textContent = `Bloque ${number} · ${hours[0]}–${hours[1]}`;
+      time.textContent = `Bloque ${number} · ${hours[0]}–${hours[1]}${number === MEETING_BLOCK ? " · Reuniones y talleres" : ""}`;
       const label = document.createElement("span");
       label.className = `block-status ${!state.selectedDate || !state.availabilityLoaded ? "" : reservation ? status === "Pendiente" ? "pending" : "unavailable" : "available"}`;
       label.textContent = !state.selectedDate ? "Elige fecha"
@@ -388,9 +457,15 @@
           : status === "Aprobada" ? "Ocupado" : reservation ? "No disponible" : "Disponible";
       button.append(time, label);
       button.addEventListener("click", () => {
-        state.selectedBlock = number;
+        if (state.selectedBlocks.includes(number)) {
+          state.selectedBlocks = state.selectedBlocks.filter((selectedBlock) => selectedBlock !== number);
+        } else {
+          state.selectedBlocks = [...state.selectedBlocks, number].sort((a, b) => a - b);
+        }
         state.selectedRoom = false;
         renderBlocks();
+        renderSelectedBlockCourses();
+        renderAvailability();
         loadAvailability();
       });
       blocksGrid.append(button);
@@ -399,74 +474,95 @@
     if (!available.length && state.selectedDate && state.availabilityLoaded) {
       state.selectedRoom = false;
       $("#submit-button").disabled = true;
-      $("#availability-card").textContent = "No hay bloques disponibles para esta fecha.";
-      setMessage($("#availability-message"), "");
     }
   }
 
-  function renderAvailability(status) {
+  function renderAvailability(message = "") {
     const container = $("#availability-card");
     container.replaceChildren();
+    const available = state.selectedBlocks.every((number) =>
+      !state.occupied.some((item) => item.f === state.selectedDate && Number(item.b) === number));
+    state.selectedRoom = state.selectedBlocks.length > 0
+      && available
+      && state.availabilityLoaded
+      && !state.availabilityError;
+    $("#submit-button").disabled = !state.selectedRoom;
+    $("#selection-summary").textContent = state.selectedBlocks.length
+      ? `${state.selectedBlocks.length} ${state.selectedBlocks.length === 1 ? "bloque seleccionado" : "bloques seleccionados"}. Asigna un curso a cada bloque.`
+      : "Selecciona uno o varios bloques disponibles.";
+
+    if (!state.selectedBlocks.length) {
+      const empty = document.createElement("p");
+      empty.className = "empty-state";
+      const anyAvailable = BLOCKS.some((_, index) =>
+        !state.occupied.some((item) => item.f === state.selectedDate && Number(item.b) === index + 1));
+      empty.textContent = state.selectedDate && state.availabilityLoaded && !anyAvailable
+        ? "No hay bloques disponibles para esta fecha."
+        : "Selecciona uno o varios bloques para continuar.";
+      container.append(empty);
+      setMessage($("#availability-message"), message, message ? "error" : "");
+      return;
+    }
+
     const card = document.createElement("div");
     card.className = "availability-card";
     const name = document.createElement("span");
     name.className = "room-name";
-    name.textContent = "Sala de Biblioteca";
+    name.textContent = `Sala de Biblioteca · ${state.selectedBlocks.length} ${state.selectedBlocks.length === 1 ? "bloque" : "bloques"}`;
     const badge = document.createElement("span");
-    badge.className = `badge ${status === "Disponible" ? "available"
-      : status === "Pendiente" ? "pending"
-        : status === "Aprobada" ? "approved" : "cancelled"}`;
-    badge.textContent = status === "Pendiente" ? "En revisión"
-      : status === "Aprobada" ? "Ocupada · aceptada" : status;
+    badge.className = `badge ${state.selectedRoom ? "available" : "cancelled"}`;
+    badge.textContent = state.selectedRoom ? "Disponible" : "No confirmado";
     card.append(name, badge);
     container.append(card);
-    state.selectedRoom = status === "Disponible";
-    $("#submit-button").disabled = !state.selectedRoom;
-    const block = blockDetails(state.selectedBlock);
-    if (block) {
-      setMessage($("#availability-message"), `Bloque consultado: ${block[0]}–${block[1]} · 45 minutos`);
-    }
+    const selectedHours = state.selectedBlocks.map((number) => {
+      const block = blockDetails(number);
+      return `Bloque ${number} (${block[0]}–${block[1]})`;
+    });
+    setMessage($("#availability-message"), message || `${selectedHours.join(" · ")}. Se enviará una solicitud por bloque.`, message ? "error" : "");
   }
 
   async function loadAvailability() {
     const requestId = ++state.availabilityId;
     state.selectedRoom = false;
     $("#submit-button").disabled = true;
-    const blockNumber = state.selectedBlock;
-    if (!state.selectedDate || !blockNumber || !state.name || !state.availabilityLoaded) return;
+    const selectedDate = state.selectedDate;
+    if (!selectedDate || !state.name || !state.availabilityLoaded) return;
     try {
       const result = await api({
         action: "disponibilidad",
         perfil: PROFILE,
-        desde: state.selectedDate,
+        desde: selectedDate,
         dias: 1
       });
-      if (requestId !== state.availabilityId) return;
-      const occupied = result.ocupados.some((item) =>
-        item.f === state.selectedDate && Number(item.b) === blockNumber);
-      if (!occupied) {
-        state.occupied = state.occupied.filter((item) =>
-          !(item.f === state.selectedDate && Number(item.b) === blockNumber));
-        renderBlocks();
-        renderAvailability("Disponible");
-        return;
+      if (requestId !== state.availabilityId || state.selectedDate !== selectedDate) return;
+      const previousForDate = state.occupied.filter((item) => item.f === selectedDate);
+      const refreshedForDate = result.ocupados
+        .filter((item) => item.f === selectedDate)
+        .map((item) => {
+          const previous = previousForDate.find((entry) => Number(entry.b) === Number(item.b));
+          return previous ? { ...previous, ...item } : { ...item, est: "OCUPADA" };
+        });
+      state.occupied = [
+        ...state.occupied.filter((item) => item.f !== selectedDate),
+        ...refreshedForDate
+      ];
+      const blockedSelections = state.selectedBlocks.filter((number) =>
+        refreshedForDate.some((item) => Number(item.b) === number));
+      if (blockedSelections.length) {
+        state.selectedBlocks = state.selectedBlocks.filter((number) => !blockedSelections.includes(number));
       }
-      let entry = state.occupied.find((item) =>
-        item.f === state.selectedDate && Number(item.b) === blockNumber);
-      if (!entry) {
-        entry = { f: state.selectedDate, b: blockNumber, est: "OCUPADA" };
-        state.occupied.push(entry);
-        renderBlocks();
-      }
-      if (state.selectedBlock !== blockNumber) {
-        await loadAvailability();
-        return;
-      }
-      renderAvailability(entry ? canonicalStatus(entry.est) : "Ocupada");
+      state.availabilityError = false;
+      renderBlocks();
+      renderSelectedBlockCourses();
+      const warning = blockedSelections.length
+        ? `${blockedSelections.map((number) => `El bloque ${number}`).join(" y ")} ya no está disponible y se quitó de la selección.`
+        : "";
+      renderAvailability(warning);
     } catch (error) {
       if (requestId !== state.availabilityId) return;
-      $("#availability-card").textContent = error.message;
-      setMessage($("#availability-message"), error.message, "error");
+      state.availabilityError = true;
+      renderBlocks();
+      renderAvailability(error.message);
     }
   }
 
@@ -482,6 +578,7 @@
 
     reservations.forEach((reservation) => {
       const block = blockDetails(reservation.b);
+      const isMeeting = Number(reservation.b) === MEETING_BLOCK;
       const status = canonicalStatus(reservation.est);
       const card = document.createElement("article");
       card.className = "reservation";
@@ -496,7 +593,7 @@
       badge.textContent = status === "Aprobada" ? "Aceptada" : status;
       top.append(title, badge);
       const details = document.createElement("p");
-      details.textContent = `${reservation.nombre} · ${formatDate(reservation.f)} · ${block ? `${block[0]}–${block[1]}` : `Bloque ${reservation.b}`} · ${reservation.curso} · ${reservation.pcs} alumnos`;
+      details.textContent = `${reservation.nombre} · ${formatDate(reservation.f)} · ${block ? `${block[0]}–${block[1]}` : `Bloque ${reservation.b}`} · ${isMeeting ? "Actividad" : "Curso"}: ${reservation.curso} · ${reservation.pcs} ${isMeeting ? "participantes" : "alumnos"}`;
       card.append(top, details);
       if (reservation.respuesta) {
         const note = document.createElement("p");
@@ -547,9 +644,12 @@
       const earliest = minimumBookingDate();
       if (state.selectedDate && state.selectedDate < earliest) {
         state.selectedDate = earliest;
+        state.selectedBlocks = [];
+        state.blockCourses = {};
         state.calendarMonth = new Date(`${earliest}T12:00:00`);
         state.calendarMonth.setDate(1);
         setDateSummary();
+        renderSelectedBlockCourses();
       }
       renderBlocks();
       renderCalendar();
@@ -562,8 +662,8 @@
       state.availabilityLoaded = false;
       state.availabilityError = true;
       renderBlocks();
+      renderAvailability(error.message);
       $("#submit-button").disabled = true;
-      setMessage($("#availability-message"), error.message, "error");
       setMessage($("#history-message"), error.message, "error");
     }
   }
@@ -622,15 +722,20 @@
 
   async function initializeApp() {
     if (refreshTimer) window.clearInterval(refreshTimer);
+    state.selectedBlocks = [];
+    state.blockCourses = {};
+    state.selectedRoom = false;
     state.availabilityLoaded = false;
     state.availabilityError = false;
     state.selectedDate = minimumBookingDate();
     state.calendarMonth = new Date(`${state.selectedDate}T12:00:00`);
     state.calendarMonth.setDate(1);
     setDateSummary();
-    $("#hours-help").textContent = "Lunes a viernes · bloques de 45 minutos · al menos 5 días hábiles de anticipación";
+    $("#hours-help").textContent = "Lunes a viernes · bloques 1–8 para clases · bloque 9 (15:30–17:00) para reuniones y talleres · al menos 5 días hábiles de anticipación";
     renderCalendar();
     renderBlocks();
+    renderSelectedBlockCourses();
+    renderAvailability();
     try {
       const initial = await loadTeacherData(localDateString());
       applyList(initial);
@@ -663,58 +768,119 @@
 
   $("#request-form").addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!event.currentTarget.reportValidity()) return;
-    if (!state.selectedRoom) {
-      setMessage($("#form-message"), "Ese bloque no está disponible. Elige otro.", "error");
+    if (!state.selectedBlocks.length) {
+      setMessage($("#form-message"), "Selecciona uno o varios bloques disponibles.", "error");
       return;
     }
-    const button = $("#submit-button");
-    button.disabled = true;
-    const motivo = $("#reason").value.trim();
-    const requerimientos = $("#requirements").value.trim();
-    const observacion = [
-      `Motivo: ${motivo}`,
-      requerimientos ? `Requerimientos: ${requerimientos}` : ""
-    ].filter(Boolean).join("\n").slice(0, 500);
-    const clave = reservationKey();
-    try {
-      const result = await api({
-        action: "crear",
-        nombre: state.firstName,
-        apellido: state.surname,
-        clave,
-        tipo: "RESERVA",
-        perfil: PROFILE,
-        fecha: state.selectedDate,
-        bloque: state.selectedBlock,
-        curso: $("#course").value.trim(),
-        asignatura: $("#department").value.trim(),
-        pcs: Number($("#students").value),
-        observacion,
-        incidencias: []
-      });
-      const claveGuardada = rememberCancellationKey(result.id, clave);
-      $("#request-form").reset();
-      setMessage(
-        $("#form-message"),
-        claveGuardada
-          ? `Solicitud ${result.id} enviada. Estado: Pendiente.`
-          : `Solicitud ${result.id} enviada. No se pudo guardar la clave de cancelación; contacta a administración si necesitas cancelarla.`,
-        claveGuardada ? "success" : "error"
-      );
-      await refreshApp();
-    } catch (error) {
-      setMessage($("#form-message"), error.message, "error");
-      await loadAvailability();
+    if (!state.selectedRoom) {
+      setMessage($("#form-message"), "No se pudo confirmar la disponibilidad de los bloques. Vuelve a seleccionarlos.", "error");
+      return;
     }
+    if (!event.currentTarget.reportValidity()) return;
+
+    const requestForm = event.currentTarget;
+    const interactionControls = [
+      ...requestForm.querySelectorAll("input, textarea, button, select"),
+      $("#previous-month"),
+      $("#next-month"),
+      $("#refresh-history"),
+      $("#logout-button"),
+      ...$("#calendar-grid").querySelectorAll("button"),
+      ...blocksGrid.querySelectorAll("button")
+    ];
+    const disabledStates = interactionControls.map((control) => ({
+      control,
+      disabled: control.disabled
+    }));
+    state.submitting = true;
+    interactionControls.forEach((control) => {
+      control.disabled = true;
+    });
+    const selectedBlocks = [...state.selectedBlocks];
+    const motivo = $("#reason").value.trim();
+    const oa = $("#oa").value.trim();
+    const requerimientos = $("#requirements").value.trim();
+    const successes = [];
+    const failures = [];
+    const cancellationKeyFailures = [];
+
+    for (let index = 0; index < selectedBlocks.length; index += 1) {
+      const number = selectedBlocks[index];
+      const isMeeting = number === MEETING_BLOCK;
+      const clave = reservationKey();
+      const observacion = [
+        motivo ? `Motivo: ${motivo}` : "",
+        !isMeeting && oa ? `OA a trabajar: ${oa}` : "",
+        requerimientos ? `Requerimientos: ${requerimientos}` : ""
+      ].filter(Boolean).join("\n").slice(0, 1000);
+      setMessage($("#form-message"), `Enviando solicitud ${index + 1} de ${selectedBlocks.length}…`);
+      try {
+        const result = await api({
+          action: "crear",
+          nombre: state.firstName,
+          apellido: state.surname,
+          clave,
+          tipo: "RESERVA",
+          perfil: PROFILE,
+          fecha: state.selectedDate,
+          bloque: number,
+          curso: String(state.blockCourses[number] || "").trim(),
+          asignatura: isMeeting ? "Reunión/Taller" : $("#department").value.trim(),
+          pcs: Number($("#students").value),
+          observacion,
+          incidencias: []
+        });
+        if (!rememberCancellationKey(result.id, clave)) cancellationKeyFailures.push(number);
+        successes.push(number);
+      } catch (error) {
+        failures.push({ number, message: error.message });
+      }
+    }
+
+    state.submitting = false;
+    disabledStates.forEach(({ control, disabled }) => {
+      control.disabled = disabled;
+    });
+    successes.forEach((number) => {
+      delete state.blockCourses[number];
+    });
+    state.selectedBlocks = state.selectedBlocks.filter((number) => !successes.includes(number));
+    if (!failures.length) {
+      state.blockCourses = {};
+      requestForm.reset();
+    }
+    renderBlocks();
+    renderSelectedBlockCourses();
+    renderAvailability();
+    await refreshApp();
+
+    const successMessage = successes.length
+      ? `Se enviaron ${successes.length} ${successes.length === 1 ? "solicitud" : "solicitudes"} para los bloques ${successes.join(", ")}.`
+      : "";
+    const failureMessage = failures.length
+      ? `No se enviaron: ${failures.map(({ number, message }) => `bloque ${number} (${message})`).join("; ")}.`
+      : "";
+    const cancellationKeyMessage = cancellationKeyFailures.length
+      ? `No se guardó la clave de cancelación para los bloques ${cancellationKeyFailures.join(", ")}; contacta a administración si necesitas cancelarlos.`
+      : "";
+    setMessage(
+      $("#form-message"),
+      [successMessage, failureMessage, cancellationKeyMessage].filter(Boolean).join(" "),
+      failures.length || cancellationKeyFailures.length ? "error" : "success"
+    );
   });
 
   $("#logout-button").addEventListener("click", () => {
     clearIdentity();
     state.occupied = [];
     state.reservations = [];
+    state.selectedBlocks = [];
+    state.blockCourses = {};
+    state.selectedRoom = false;
     $("#teacher-name").value = "";
     $("#request-form").reset();
+    renderSelectedBlockCourses();
+    renderBlocks();
   });
 
   $("#login-form").addEventListener("submit", (event) => {
