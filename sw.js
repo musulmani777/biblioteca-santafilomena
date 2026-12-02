@@ -1,7 +1,7 @@
-const CACHE_NAME = "biblioteca-santa-filomena-pages-v9";
+const CACHE_NAME = "biblioteca-santa-filomena-pages-v12";
 const APP_BASE = new URL("./", self.registration.scope);
 const CONFIG_URL = new URL("static/config.js?v=8", APP_BASE).href;
-const APP_SCRIPT_URL = new URL("app.js?v=9", APP_BASE).href;
+const APP_SCRIPT_URL = new URL("app.js?v=11", APP_BASE).href;
 const APP_SHELL = [
   APP_BASE.href,
   new URL("manifest.webmanifest", APP_BASE).href,
