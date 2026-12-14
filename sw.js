@@ -1,4 +1,4 @@
-const CACHE_NAME = "biblioteca-santa-filomena-pages-v14";
+const CACHE_NAME = "biblioteca-santa-filomena-pages-v15";
 const APP_BASE = new URL("./", self.registration.scope);
 const CONFIG_URL = new URL("static/config.js?v=8", APP_BASE).href;
 const APP_SCRIPT_URL = new URL("app.js?v=13", APP_BASE).href;
@@ -24,7 +24,7 @@ self.addEventListener("activate", (event) => {
     event.waitUntil(
           caches.keys()
             .then((keys) => Promise.all(
-                      keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
+                      keys.filter((key) => key.indexOf("biblioteca-santa-filomena-pages-") === 0 && key !== CACHE_NAME).map((key) => caches.delete(key))
                     ))
             .then(() => self.clients.claim())
         );
