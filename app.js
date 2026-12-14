@@ -6,7 +6,7 @@
   const PROFILE = "BIBLIOTECA";
   const CANCELLATION_KEY_PREFIX = "biblioteca-cancel-key:";
   const NOTIFICATION_STORAGE_PREFIX = "biblioteca-notifications:";
-  const NOTIFICATION_LIMIT = 50;
+  const NOTIFICATION_LIMIT = 50; const OFFLINE_QUEUE_KEY = "biblioteca-offline-requests-v1"; const OFFLINE_DATA_KEY = "biblioteca-offline-data-v1";
   const API_RESPONSE_TYPE = "biblioteca-api-response";
   const API_TIMEOUT_MS = 30000;
   const MEETING_BLOCK = 9;
@@ -27,7 +27,7 @@
     selectedDate: "",
     selectedBlocks: [],
     blockCourses: {},
-    availabilityLoaded: false,
+    syncingQueue: false, availabilityLoaded: false,
     availabilityError: false,
     calendarMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
     occupied: [],
@@ -290,7 +290,7 @@
     element.className = `message ${kind}`;
   }
 
-  function setLoginError(text) {
+  function readOfflineJson(key, fallback) { try { const value = window.localStorage.getItem(key); return value ? JSON.parse(value) : fallback; } catch (error) { console.error("No se pudieron leer datos locales de la biblioteca:", error); return fallback; } } function readOfflineAppData() { return readOfflineJson(OFFLINE_DATA_KEY, null); } function readOfflineQueue() { const queue = readOfflineJson(OFFLINE_QUEUE_KEY, []); return Array.isArray(queue) ? queue : []; } function updateOfflineStatus() { const element = $("#offline-status"); if (!element) return; const count = readOfflineQueue().length; element.hidden = navigator.onLine && !count; element.textContent = !navigator.onLine ? `Sin conexión · ${count} solicitudes pendientes` : count ? `${count} solicitudes pendientes de envío` : ""; } function queueReservation(payload, block) { const queue = readOfflineQueue(); queue.push({ payload, block }); window.localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue)); if (navigator.serviceWorker && "SyncManager" in window) navigator.serviceWorker.ready.then((registration) => registration.sync.register("biblioteca-offline-queue")).catch((error) => console.error("No se pudo programar la sincronización offline:", error)); updateOfflineStatus(); } async function flushOfflineQueue() { if (!navigator.onLine || state.syncingQueue || !state.name) return; state.syncingQueue = true; try { const queue = readOfflineQueue(); while (queue.length && navigator.onLine) { const item = queue[0]; const result = await api(item.payload); if (!rememberCancellationKey(result.id, item.payload.clave)) console.error(`No se guardó la clave de cancelación para el bloque ${item.block}.`); queue.shift(); window.localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue)); updateOfflineStatus(); } if (!queue.length) await refreshApp(); } catch (error) { console.error("No se pudo enviar una solicitud offline; se reintentará:", error); } finally { state.syncingQueue = false; updateOfflineStatus(); } } function cacheOfflineAppData() { try { window.localStorage.setItem(OFFLINE_DATA_KEY, JSON.stringify({ ocupados: state.occupied, reservas: state.reservations, feriados: state.holidays })); } catch (error) { console.error("No se pudo guardar la disponibilidad local:", error); } } function setLoginError(text) {
     $("#login-error").textContent = text;
   }
 
@@ -446,7 +446,7 @@
       : [];
     syncReservationNotifications(reservations);
     state.reservations = reservations;
-    state.holidays = Array.isArray(data.feriados) ? data.feriados : [];
+    state.holidays = Array.isArray(data.feriados) ? data.feriados : []; cacheOfflineAppData();
   }
 
   async function loadTeacherData(fromDate) {
@@ -750,7 +750,7 @@
     state.selectedRoom = false;
     $("#submit-button").disabled = true;
     const selectedDate = state.selectedDate;
-    if (!selectedDate || !state.name || !state.availabilityLoaded) return;
+    if (!selectedDate || !state.name || !state.availabilityLoaded) return; if (!navigator.onLine) { state.availabilityError = false; renderBlocks(); renderSelectedBlockCourses(); renderAvailability("Sin conexión: se usará la disponibilidad guardada. La solicitud quedará pendiente hasta volver a conectarse."); return; }
     try {
       const result = await api({
         action: "disponibilidad",
@@ -770,7 +770,7 @@
         ...state.occupied.filter((item) => item.f !== selectedDate),
         ...refreshedForDate
       ];
-      const blockedSelections = state.selectedBlocks.filter((number) =>
+      cacheOfflineAppData(); const blockedSelections = state.selectedBlocks.filter((number) =>
         refreshedForDate.some((item) => Number(item.b) === number));
       if (blockedSelections.length) {
         state.selectedBlocks = state.selectedBlocks.filter((number) => !blockedSelections.includes(number));
@@ -961,7 +961,7 @@
     renderSelectedBlockCourses();
     renderAvailability();
     try {
-      const initial = await loadTeacherData(localDateString());
+      const cached = readOfflineAppData(); const initial = !navigator.onLine && cached ? cached : await loadTeacherData(localDateString());
       applyList(initial);
       state.availabilityLoaded = true;
       state.availabilityError = false;
@@ -974,7 +974,7 @@
       renderHistory();
       await loadAvailability();
       setMessage($("#history-message"), "");
-      refreshTimer = window.setInterval(() => {
+      flushOfflineQueue(); refreshTimer = window.setInterval(() => {
         if (!appShell.hidden && document.visibilityState === "visible") refreshApp();
       }, 30000);
     } catch (error) {
@@ -1038,7 +1038,7 @@
     const motivo = $("#reason").value.trim();
     const oa = $("#oa").value.trim();
     const requerimientos = $("#requirements").value.trim();
-    const successes = [];
+    const successes = []; const queuedBlocks = [];
     const failures = [];
     const cancellationKeyFailures = [];
 
@@ -1051,9 +1051,9 @@
         !isMeeting && oa ? `OA a trabajar: ${oa}` : "",
         requerimientos ? `Requerimientos: ${requerimientos}` : ""
       ].filter(Boolean).join("\n").slice(0, 1000);
-      setMessage($("#form-message"), `Enviando solicitud ${index + 1} de ${selectedBlocks.length}…`);
+      setMessage($("#form-message"), `${navigator.onLine ? "Enviando" : "Guardando offline"} solicitud ${index + 1} de ${selectedBlocks.length}…`);
       try {
-        const result = await api({
+        const payload = {
           action: "crear",
           nombre: state.firstName,
           apellido: state.surname,
@@ -1066,8 +1066,8 @@
           asignatura: isMeeting ? "Reunión/Taller" : $("#department").value.trim(),
           pcs: Number($("#students").value),
           observacion,
-          incidencias: []
-        });
+          incidencias: [] }; if (!navigator.onLine) { queueReservation(payload, number); queuedBlocks.push(number); successes.push(number); continue; }
+        const result = await api(payload);
         if (!rememberCancellationKey(result.id, clave)) cancellationKeyFailures.push(number);
         successes.push(number);
       } catch (error) {
@@ -1090,10 +1090,10 @@
     renderBlocks();
     renderSelectedBlockCourses();
     renderAvailability();
-    await refreshApp();
+    if (navigator.onLine) await refreshApp();
 
     const successMessage = successes.length
-      ? `Se enviaron ${successes.length} ${successes.length === 1 ? "solicitud" : "solicitudes"} para los bloques ${successes.join(", ")}.`
+      ? `${queuedBlocks.length ? "Quedaron en cola offline" : "Se enviaron"} ${successes.length} ${successes.length === 1 ? "solicitud" : "solicitudes"} para los bloques ${successes.join(", ")}.`
       : "";
     const failureMessage = failures.length
       ? `No se enviaron: ${failures.map(({ number, message }) => `bloque ${number} (${message})`).join("; ")}.`
@@ -1137,7 +1137,7 @@
   window.addEventListener("focus", () => {
     if (!appShell.hidden && state.name) refreshApp();
   });
-  if ("serviceWorker" in navigator && location.protocol !== "file:") {
+  window.addEventListener("online", () => { updateOfflineStatus(); flushOfflineQueue(); }); window.addEventListener("offline", updateOfflineStatus); if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", (event) => { if (event.data && event.data.type === "BIBLIOTECA_FLUSH_OFFLINE_QUEUE") flushOfflineQueue(); }); updateOfflineStatus(); if ("serviceWorker" in navigator && location.protocol !== "file:") {
     window.addEventListener("load", () => {
       navigator.serviceWorker.register("./sw.js")
         .catch((error) => console.error("No se pudo registrar la aplicación instalable:", error));
