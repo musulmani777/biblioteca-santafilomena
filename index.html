@@ -133,7 +133,7 @@
     .brand-logo { display: block; width: 46px; height: 46px; border-radius: 50%; object-fit: contain; }
     header h1 { margin: 0; font-size: 19px; line-height: 1.2; }
     header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
-    .header-actions { display: flex; align-items: center; gap: 12px; }
+    .header-actions { display: flex; align-items: center; gap: 12px; } .offline-status { max-width: 260px; border: 1px solid #ecc0c7; border-radius: 999px; padding: 6px 10px; background: #fff4f7; color: var(--red-ink); font-size: 12px; font-weight: 700; text-align: center; } .offline-status[hidden] { display: none; }
     .signed-name { color: var(--muted); font-size: 13px; }
     .notification-toggle {
       position: relative; display: grid; place-items: center; width: 40px; height: 40px;
@@ -324,7 +324,7 @@
           <div><h1>Sala de Biblioteca</h1><p>Reservas para profesores · Santa Filomena</p></div>
         </div>
         <div class="header-actions">
-          <span id="signed-name" class="signed-name"></span>
+          <span id="offline-status" class="offline-status" role="status" hidden></span><span id="signed-name" class="signed-name"></span>
           <button type="button" class="notification-toggle" id="notification-toggle" aria-label="Notificaciones" aria-expanded="false" aria-controls="notifications-panel">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path>
@@ -450,6 +450,6 @@
   </div>
 
   <script src="./static/config.js?v=8" defer></script>
-  <script src="./app.js?v=11" defer></script>
+  <script src="./app.js?v=12" defer></script>
 </body>
 </html>
