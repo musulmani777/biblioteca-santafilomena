@@ -860,7 +860,7 @@
     const requestId = ++state.refreshId;
     const monthStart = `${state.calendarMonth.getFullYear()}-${String(state.calendarMonth.getMonth() + 1).padStart(2, "0")}-01`;
     try {
-      const data = await loadTeacherData(monthStart);
+      const cached = readOfflineAppData(); const data = !navigator.onLine && cached ? cached : await loadTeacherData(monthStart);
       if (requestId !== state.refreshId) return;
       applyList(data);
       state.availabilityLoaded = true;
