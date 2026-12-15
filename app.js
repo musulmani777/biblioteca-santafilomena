@@ -6,7 +6,7 @@
   const PROFILE = "BIBLIOTECA";
   const CANCELLATION_KEY_PREFIX = "biblioteca-cancel-key:";
   const NOTIFICATION_STORAGE_PREFIX = "biblioteca-notifications:";
-  const NOTIFICATION_LIMIT = 50; const OFFLINE_QUEUE_KEY = "biblioteca-offline-requests-v1"; const OFFLINE_DATA_KEY = "biblioteca-offline-data-v1";
+  const NOTIFICATION_LIMIT = 50; const OFFLINE_QUEUE_KEY = "biblioteca-offline-requests-v1"; const OFFLINE_DATA_KEY = "biblioteca-offline-data-v1"; const USAGE_QUEUE_KEY_PREFIX = "biblioteca-usos:v1:"; const CLOSURE_QUEUE_KEY_PREFIX = "biblioteca-cierres:v1:";
   const API_RESPONSE_TYPE = "biblioteca-api-response";
   const API_TIMEOUT_MS = 30000;
   const MEETING_BLOCK = 9;
@@ -32,6 +32,7 @@
     calendarMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
     occupied: [],
     reservations: [],
+    usages: [], usageQueue: [], closureQueue: [],
     holidays: [],
     selectedRoom: false,
     refreshId: 0,
@@ -445,6 +446,7 @@
         String(reservation.perfil || "").toUpperCase() === PROFILE)
       : [];
     syncReservationNotifications(reservations);
+    state.usages = Array.isArray(data.usos) ? data.usos : [];
     state.reservations = reservations;
     state.holidays = Array.isArray(data.feriados) ? data.feriados : []; cacheOfflineAppData();
   }
@@ -790,9 +792,20 @@
     }
   }
 
+  function usageQueueKey(){return USAGE_QUEUE_KEY_PREFIX+encodeURIComponent(state.name.toLocaleLowerCase("es-CL"));}
+  function closureQueueKey(){return CLOSURE_QUEUE_KEY_PREFIX+encodeURIComponent(state.name.toLocaleLowerCase("es-CL"));}
+  function loadRegisterQueues(){try{state.usageQueue=JSON.parse(localStorage.getItem(usageQueueKey())||"[]")}catch(e){state.usageQueue=[]}try{state.closureQueue=JSON.parse(localStorage.getItem(closureQueueKey())||"[]")}catch(e){state.closureQueue=[]}}
+  function saveRegisterQueues(){localStorage.setItem(usageQueueKey(),JSON.stringify(state.usageQueue));localStorage.setItem(closureQueueKey(),JSON.stringify(state.closureQueue))}
+  function usageRecords(reservation){const id=String(reservation.id||"");return state.usages.filter(x=>String(x.solicitudId)===id).concat(state.usageQueue.filter(x=>String(x.solicitudId)===id))}
+  async function synchronizeRegisterQueues(){if(!navigator.onLine||!state.name)return;for(const item of [...state.usageQueue]){try{await api({action:"uso",id:item.solicitudId,usoId:item.id,accion:item.accion,nombre:state.firstName,apellido:state.surname,perfil:PROFILE});state.usageQueue=state.usageQueue.filter(x=>x.id!==item.id);saveRegisterQueues()}catch(e){break}}for(const item of [...state.closureQueue]){try{await api({action:"cierre",id:item.solicitudId,estadoSala:item.estadoSala,observacion:item.observacion,nombre:state.firstName,apellido:state.surname,perfil:PROFILE});state.closureQueue=state.closureQueue.filter(x=>x.id!==item.id);saveRegisterQueues()}catch(e){break}}await refreshApp()}
+  async function registrarUso(reservation,accion){const records=usageRecords(reservation),entrada=records.some(x=>x.accion==="entrada"),salida=records.some(x=>x.accion==="salida");if(accion==="entrada"&&entrada)return;if(accion==="salida"&&(!entrada||salida))return;const id=crypto.randomUUID?crypto.randomUUID():Date.now()+"-"+Math.random();state.usageQueue.push({id,solicitudId:String(reservation.id),accion,hora:localTimeString(),fechaHora:new Date().toISOString()});saveRegisterQueues();renderHistory();if(navigator.onLine)await synchronizeRegisterQueues()}
+  async function registrarCierre(reservation){if(!window.confirm("¿Registrar el cierre de esta reserva?"))return;const estadoSala=window.confirm("¿La sala quedó ordenada y limpia? Selecciona Cancelar si requiere aseo/orden.")?"ordenada":"requiere_aseo";const observacion=window.prompt("Observaciones de la clase (opcional):","")||"";const item={id:String(reservation.id),solicitudId:String(reservation.id),estadoSala,observacion:observacion.trim().slice(0,500)};state.closureQueue=state.closureQueue.filter(x=>x.solicitudId!==item.solicitudId);state.closureQueue.push(item);saveRegisterQueues();renderHistory();if(navigator.onLine)await synchronizeRegisterQueues()}
+  function generarPdfBiblioteca(){const win=window.open("","_blank");if(!win){setMessage($("#history-message"),"Permite ventanas emergentes para descargar el PDF.","error");return}const rows=state.reservations.map(reservation=>{const records=usageRecords(reservation),entrada=records.find(x=>x.accion==="entrada"),salida=records.find(x=>x.accion==="salida"),cierre=reservation.cierreDatos||{};const estado=cierre.estadoSala==="requiere_aseo"?"Requiere aseo":cierre.estadoSala==="ordenada"?"Sala ordenada":"Sin cierre";return "<tr><td>"+formatDate(reservation.f)+"</td><td>"+(reservation.curso||"-")+"</td><td>"+canonicalStatus(reservation.est)+"</td><td>"+(entrada?entrada.hora:"Sin marcar")+"</td><td>"+(salida?salida.hora:"Sin marcar")+"</td><td>"+estado+"<br>"+(cierre.observacion||"-")+"</td></tr>"}).join("");win.document.write("<!doctype html><html><head><meta charset='utf-8'><title>Registro Sala de Biblioteca</title><style>body{font:12px Arial;margin:24px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #777;padding:7px;text-align:left}th{background:#f4dbe7}@page{size:A4 landscape;margin:12mm}@media print{body{margin:0}</style></head><body><h1>Registro propio · Sala de Biblioteca</h1><p>Docente: "+state.name+" · Generado: "+new Date().toLocaleString("es-CL")+"</p><p>Elige 'Guardar como PDF' en el diálogo de impresión.</p><table><thead><tr><th>Fecha</th><th>Curso/Actividad</th><th>Estado</th><th>Entrada</th><th>Salida</th><th>Cierre y observaciones</th></tr></thead><tbody>"+rows+"</tbody></table></body></html>");win.document.close();win.focus();setTimeout(()=>win.print(),300)}
   function renderHistory() {
+    loadRegisterQueues();
     const container = $("#history-list");
     container.replaceChildren();
+    const pdfButton=document.createElement("button");pdfButton.type="button";pdfButton.className="primary";pdfButton.textContent="Descargar registro PDF";pdfButton.addEventListener("click",generarPdfBiblioteca);container.append(pdfButton);
     const reservations = [...state.reservations].sort((a, b) =>
       `${b.f}-${String(b.b).padStart(2, "0")}`.localeCompare(`${a.f}-${String(a.b).padStart(2, "0")}`));
     if (!reservations.length) {
@@ -819,6 +832,9 @@
       const details = document.createElement("p");
       details.textContent = `${reservation.nombre} · ${formatDate(reservation.f)} · ${block ? `${block[0]}–${block[1]}` : `Bloque ${reservation.b}`} · ${isMeeting ? "Actividad" : "Curso"}: ${reservation.curso} · ${reservation.pcs} ${isMeeting ? "participantes" : "alumnos"}`;
       card.append(top, details);
+      const records=usageRecords(reservation),entrada=records.find(x=>x.accion==="entrada"),salida=records.find(x=>x.accion==="salida");
+      if(status==="Aprobada"&&reservation.f===localDateString()){const usage=document.createElement("p");usage.textContent=`Entrada: ${entrada?entrada.hora:"Sin marcar"} · Salida: ${salida?salida.hora:"Sin marcar"}`;card.append(usage);if(!entrada){const button=document.createElement("button");button.type="button";button.className="primary";button.textContent="Registrar entrada · ahora";button.addEventListener("click",()=>registrarUso(reservation,"entrada"));card.append(button)}else if(!salida){const button=document.createElement("button");button.type="button";button.className="primary";button.textContent="Registrar salida · ahora";button.addEventListener("click",()=>registrarUso(reservation,"salida"));card.append(button)}}
+      const pendingClosure=state.closureQueue.find(x=>String(x.solicitudId)===String(reservation.id));if(reservation.cierreDatos||pendingClosure){const data=reservation.cierreDatos||{};const closure=document.createElement("p");closure.className="admin-note";closure.textContent=pendingClosure?"Cierre guardado offline; pendiente de sincronización.":`Cierre sincronizado · ${data.estadoSala==="requiere_aseo"?"Requiere aseo":"Sala ordenada"}${data.observacion?` · ${data.observacion}`:""}`;card.append(closure)}else if(status==="Aprobada"){const button=document.createElement("button");button.type="button";button.className="cancel";button.textContent="Registrar cierre y observaciones";button.addEventListener("click",()=>registrarCierre(reservation));card.append(button)}
       if (reservation.respuesta) {
         const note = document.createElement("p");
         note.className = status === "Rechazada" ? "admin-note" : "";
@@ -1137,7 +1153,7 @@
   window.addEventListener("focus", () => {
     if (!appShell.hidden && state.name) refreshApp();
   });
-  window.addEventListener("online", () => { updateOfflineStatus(); flushOfflineQueue(); }); window.addEventListener("offline", updateOfflineStatus); if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", (event) => { if (event.data && event.data.type === "BIBLIOTECA_FLUSH_OFFLINE_QUEUE") flushOfflineQueue(); }); updateOfflineStatus(); if ("serviceWorker" in navigator && location.protocol !== "file:") {
+  window.addEventListener("online", () => { updateOfflineStatus(); flushOfflineQueue(); loadRegisterQueues(); synchronizeRegisterQueues(); }); window.addEventListener("offline", updateOfflineStatus); if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", (event) => { if (event.data && event.data.type === "BIBLIOTECA_FLUSH_OFFLINE_QUEUE") flushOfflineQueue(); }); updateOfflineStatus(); if ("serviceWorker" in navigator && location.protocol !== "file:") {
     window.addEventListener("load", () => {
       navigator.serviceWorker.register("./sw.js")
         .catch((error) => console.error("No se pudo registrar la aplicación instalable:", error));
