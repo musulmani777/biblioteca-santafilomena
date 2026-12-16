@@ -33,6 +33,8 @@
     occupied: [],
     reservations: [],
     usages: [], usageQueue: [], closureQueue: [], news: [], suggestions: [],
+    catalogBooks: [], catalogLoans: [], catalogWaitlist: [], catalogAdminData: null,
+    reportMonth: "",
     holidays: [],
     selectedRoom: false,
     refreshId: 0,
@@ -305,7 +307,20 @@
       no_permitido: "No puedes modificar esta reserva.",
       estado_no_permitido: "Esta reserva ya no se puede cancelar.",
       base_datos_no_preparada: "La base de solicitudes aún no está preparada.",
-      perfil_invalido: "La configuración de la sala no es válida."
+      perfil_invalido: "La configuración de la sala no es válida.",
+      libro_invalido: "No se pudo identificar el libro.",
+      libro_no_encontrado: "Ese libro ya no está disponible en el catálogo.",
+      solicitud_libro_existente: "Ya tienes una solicitud pendiente o un préstamo activo de este libro.",
+      ya_en_lista_espera: "Ya estás en la lista de espera de este libro.",
+      sin_ejemplares_disponibles: "No quedan ejemplares disponibles para aprobar esta solicitud.",
+      fecha_devolucion_invalida: "Indica una fecha de devolución válida.",
+      estado_no_pendiente: "La solicitud ya fue revisada.",
+      prestamo_no_encontrado: "No se encontró ese préstamo.",
+      prestamo_no_activo: "Ese préstamo ya no está activo.",
+      datos_libro_invalidos: "Revisa el título y la cantidad de ejemplares.",
+      ejemplares_menor_prestados: "La cantidad no puede ser menor que los ejemplares prestados.",
+      clave_invalida: "La clave de encargado no es correcta.",
+      clave_admin_no_configurada: "La administración no tiene una clave configurada."
     };
     return messages[code] || code || "No se pudo completar la solicitud.";
   }
@@ -404,6 +419,9 @@
 
   function clearIdentity(message = "") {
     if (refreshTimer) window.clearInterval(refreshTimer);
+    state.catalogAdminData = null;
+    $("#catalog-admin").hidden = true;
+    $("#catalog-admin-key").value = "";
     closeNotifications();
     state.notifications = [];
     state.notificationSnapshots = {};
@@ -801,20 +819,33 @@
   async function synchronizeRegisterQueues(){if(!navigator.onLine||!state.name)return;for(const item of [...state.usageQueue]){try{await api({action:"uso",id:item.solicitudId,usoId:item.id,accion:item.accion,nombre:state.firstName,apellido:state.surname,perfil:PROFILE});state.usageQueue=state.usageQueue.filter(x=>x.id!==item.id);saveRegisterQueues()}catch(e){break}}for(const item of [...state.closureQueue]){try{await api({action:"cierre",id:item.solicitudId,estadoSala:item.estadoSala,observacion:item.observacion,nombre:state.firstName,apellido:state.surname,perfil:PROFILE});state.closureQueue=state.closureQueue.filter(x=>x.id!==item.id);saveRegisterQueues()}catch(e){break}}await refreshApp()}
   async function registrarUso(reservation,accion){const records=usageRecords(reservation),entrada=records.some(x=>x.accion==="entrada"),salida=records.some(x=>x.accion==="salida");if(accion==="entrada"&&entrada)return;if(accion==="salida"&&(!entrada||salida))return;const id=crypto.randomUUID?crypto.randomUUID():Date.now()+"-"+Math.random();state.usageQueue.push({id,solicitudId:String(reservation.id),accion,hora:localTimeString(),fechaHora:new Date().toISOString()});saveRegisterQueues();renderHistory();if(navigator.onLine)await synchronizeRegisterQueues()}
   async function registrarCierre(reservation){if(!window.confirm("¿Registrar el cierre de esta reserva?"))return;const estadoSala=window.confirm("¿La sala quedó ordenada y limpia? Selecciona Cancelar si requiere aseo/orden.")?"ordenada":"requiere_aseo";const observacion=window.prompt("Observaciones de la clase (opcional):","")||"";const item={id:String(reservation.id),solicitudId:String(reservation.id),estadoSala,observacion:observacion.trim().slice(0,500)};state.closureQueue=state.closureQueue.filter(x=>x.solicitudId!==item.solicitudId);state.closureQueue.push(item);saveRegisterQueues();renderHistory();if(navigator.onLine)await synchronizeRegisterQueues()}
-  function generarCsvBiblioteca(){const rows=[["Fecha","Bloque","Curso/Actividad","Estado","Entrada","Salida","Cierre","Observaciones"]];state.reservations.forEach(r=>{const records=usageRecords(r),entrada=records.find(x=>x.accion==="entrada"),salida=records.find(x=>x.accion==="salida"),cierre=r.cierreDatos||{};rows.push([r.f,r.b,r.curso||r.asig||"",canonicalStatus(r.est),entrada?entrada.hora:"",salida?salida.hora:"",cierre.estadoSala==="requiere_aseo"?"Requiere aseo":cierre.estadoSala==="ordenada"?"Sala ordenada":"",cierre.observacion||""])});const csv="\ufeff"+rows.map(row=>row.map(value=>"\""+String(value??"").replace(/\"/g,"\"\"")+"\"").join(",")).join("\r\n"),blob=new Blob([csv],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="registro-sala-biblioteca.csv";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);setMessage($("#history-message"),"Archivo CSV descargado.","success")}
-  function generarPdfBiblioteca(){const win=window.open("","_blank");if(!win){setMessage($("#history-message"),"Permite ventanas emergentes para descargar el PDF.","error");return}const rows=state.reservations.map(reservation=>{const records=usageRecords(reservation),entrada=records.find(x=>x.accion==="entrada"),salida=records.find(x=>x.accion==="salida"),cierre=reservation.cierreDatos||{};const estado=cierre.estadoSala==="requiere_aseo"?"Requiere aseo":cierre.estadoSala==="ordenada"?"Sala ordenada":"Sin cierre";return "<tr><td>"+formatDate(reservation.f)+"</td><td>"+(reservation.curso||"-")+"</td><td>"+canonicalStatus(reservation.est)+"</td><td>"+(entrada?entrada.hora:"Sin marcar")+"</td><td>"+(salida?salida.hora:"Sin marcar")+"</td><td>"+estado+"<br>"+(cierre.observacion||"-")+"</td></tr>"}).join("");win.document.write("<!doctype html><html><head><meta charset='utf-8'><title>Registro Sala de Biblioteca</title><style>body{font:12px Arial;margin:24px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #777;padding:7px;text-align:left}th{background:#f4dbe7}@page{size:A4 landscape;margin:12mm}@media print{body{margin:0}</style></head><body><h1>Registro propio · Sala de Biblioteca</h1><p>Docente: "+state.name+" · Generado: "+new Date().toLocaleString("es-CL")+"</p><p>Elige 'Guardar como PDF' en el diálogo de impresión.</p><table><thead><tr><th>Fecha</th><th>Curso/Actividad</th><th>Estado</th><th>Entrada</th><th>Salida</th><th>Cierre y observaciones</th></tr></thead><tbody>"+rows+"</tbody></table></body></html>");win.document.close();win.focus();setTimeout(()=>win.print(),300)}
+  function reservasReporteBiblioteca(){const mes=$("#history-month").value||state.reportMonth;return state.reservations.filter(reservation=>!mes||String(reservation.f||"").startsWith(mes))}
+  function generarCsvBiblioteca(){const reservas=reservasReporteBiblioteca();if(!reservas.length){setMessage($("#history-message"),"No hay registros para el mes seleccionado.","error");return}const rows=[["Fecha","Bloque","Curso/Actividad","Estado","Entrada","Salida","Cierre","Observaciones"]];reservas.forEach(r=>{const records=usageRecords(r),entrada=records.find(x=>x.accion==="entrada"),salida=records.find(x=>x.accion==="salida"),cierre=r.cierreDatos||{};rows.push([r.f,r.b,r.curso||r.asig||"",canonicalStatus(r.est),entrada?entrada.hora:"",salida?salida.hora:"",cierre.estadoSala==="requiere_aseo"?"Requiere aseo":cierre.estadoSala==="ordenada"?"Sala ordenada":"",cierre.observacion||""])});const csv="\ufeff"+rows.map(row=>row.map(value=>"\""+String(value??"").replace(/\"/g,"\"\"")+"\"").join(",")).join("\r\n"),blob=new Blob([csv],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=`registro-sala-biblioteca-${$("#history-month").value||"completo"}.csv`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);setMessage($("#history-message"),"Archivo CSV descargado.","success")}
+  function generarPdfBiblioteca(){const reservas=reservasReporteBiblioteca();if(!reservas.length){setMessage($("#history-message"),"No hay registros para el mes seleccionado.","error");return}const win=window.open("","_blank");if(!win){setMessage($("#history-message"),"Permite ventanas emergentes para descargar el PDF.","error");return}const rows=reservas.map(reservation=>{const records=usageRecords(reservation),entrada=records.find(x=>x.accion==="entrada"),salida=records.find(x=>x.accion==="salida"),cierre=reservation.cierreDatos||{};const estado=cierre.estadoSala==="requiere_aseo"?"Requiere aseo":cierre.estadoSala==="ordenada"?"Sala ordenada":"Sin cierre";return "<tr><td>"+formatDate(reservation.f)+"</td><td>"+(reservation.curso||"-")+"</td><td>"+canonicalStatus(reservation.est)+"</td><td>"+(entrada?entrada.hora:"Sin marcar")+"</td><td>"+(salida?salida.hora:"Sin marcar")+"</td><td>"+estado+"<br>"+(cierre.observacion||"-")+"</td></tr>"}).join("");win.document.write("<!doctype html><html><head><meta charset='utf-8'><title>Registro Sala de Biblioteca</title><style>body{font:12px Arial;margin:24px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #777;padding:7px;text-align:left}th{background:#f4dbe7}@page{size:A4 landscape;margin:12mm}@media print{body{margin:0}}</style></head><body><h1>Registro propio · Sala de Biblioteca</h1><p>Docente: "+state.name+" · Mes: "+($("#history-month").value||"completo")+" · Generado: "+new Date().toLocaleString("es-CL")+"</p><p>Elige 'Guardar como PDF' en el diálogo de impresión.</p><table><thead><tr><th>Fecha</th><th>Curso/Actividad</th><th>Estado</th><th>Entrada</th><th>Salida</th><th>Cierre y observaciones</th></tr></thead><tbody>"+rows+"</tbody></table></body></html>");win.document.close();win.focus();setTimeout(()=>win.print(),300)}
   async function cargarNovedadesBiblioteca(){try{const data=await api({action:'novedades',perfil:PROFILE,nombre:state.firstName,apellido:state.surname});state.news=Array.isArray(data.novedades)?data.novedades:[]}catch(e){state.news=[]}}
   function cargarSugerenciasBiblioteca(){try{state.suggestions=JSON.parse(localStorage.getItem(SUGGESTION_QUEUE_KEY)||'[]')||[]}catch(e){state.suggestions=[]}}
   function guardarSugerenciasBiblioteca(){try{localStorage.setItem(SUGGESTION_QUEUE_KEY,JSON.stringify(state.suggestions));return true}catch(e){return false}}
   async function sincronizarSugerenciasBiblioteca(){if(!navigator.onLine||!state.name||!state.suggestions.length)return;for(const item of [...state.suggestions]){try{await api({action:'sugerencia',mensaje:item.mensaje,nombre:state.firstName,apellido:state.surname,perfil:PROFILE});state.suggestions=state.suggestions.filter(x=>x.id!==item.id);guardarSugerenciasBiblioteca()}catch(e){break}}}
   async function enviarSugerenciaBiblioteca(){const input=$('#suggestion-text'),mensaje=input&&input.value.trim();if(!mensaje||mensaje.length<3){setMessage($('#news-message'),'Escribe una sugerencia antes de enviarla.','error');return}const item={id:crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random(),mensaje,fecha:new Date().toISOString()};if(navigator.onLine){try{await api({action:'sugerencia',mensaje,nombre:state.firstName,apellido:state.surname,perfil:PROFILE});input.value='';setMessage($('#news-message'),'Sugerencia enviada.','success');await cargarNovedadesBiblioteca();renderNewsBiblioteca();return}catch(e){setMessage($('#news-message'),e.message,'error');return}}state.suggestions.push(item);guardarSugerenciasBiblioteca();input.value='';setMessage($('#news-message'),'Sugerencia guardada offline. Se enviará al reconectar.','success')}
   function renderNewsBiblioteca(){const list=$('#news-list');if(!list)return;list.replaceChildren();if(!state.news.length){const empty=document.createElement('p');empty.className='empty-state';empty.textContent='Aún no hay novedades publicadas.';list.append(empty)}else state.news.forEach(function(n){const card=document.createElement('article');card.className='reservation';const time=document.createElement('div');time.className='muted';time.textContent=n.fecha||'';const title=document.createElement('h4');title.textContent=n.titulo||'Actualización';const text=document.createElement('p');text.textContent=n.mensaje||'';card.append(time,title,text);list.append(card)})}
+  function catalogIdentity(payload){return Object.assign({perfil:PROFILE,nombre:state.firstName,apellido:state.surname},payload||{})}
+  function catalogCard(title,text){const card=document.createElement('article');card.className='reservation';const heading=document.createElement('h4');heading.textContent=title;const details=document.createElement('p');details.textContent=text;card.append(heading,details);return card}
+  function renderCatalogBooks(){const list=$('#catalog-list');if(!list)return;list.replaceChildren();if(!state.catalogBooks.length){const empty=document.createElement('p');empty.className='empty-state';empty.textContent='No hay libros que coincidan con la búsqueda.';list.append(empty);return}state.catalogBooks.forEach(function(book){const card=catalogCard(book.titulo,`${book.autor||'Autor no indicado'} · ${book.categoria||'Sin categoría'} · ${book.disponibles} de ${book.ejemplares} disponibles`);if(book.isbn){const isbn=document.createElement('p');isbn.className='help';isbn.textContent=`ISBN: ${book.isbn}`;card.append(isbn)}const button=document.createElement('button');button.type='button';button.className='primary';button.textContent=Number(book.disponibles)>0?'Solicitar préstamo':'Anotarme en lista de espera';button.dataset.catalogRequest=String(book.id);card.append(button);list.append(card)})}
+  function renderCatalogRequests(){const list=$('#catalog-my-requests');if(!list)return;list.replaceChildren();const entries=state.catalogLoans.map(function(loan){return{title:loan.titulo,text:`Préstamo: ${loan.estado}${loan.vence?` · Devolución: ${loan.vence}`:''}`}}).concat(state.catalogWaitlist.map(function(entry){return{title:entry.titulo,text:entry.estado==='Notificado'?'Hay disponibilidad. Solicita el préstamo desde el catálogo.':'En lista de espera.'}}));if(!entries.length){const empty=document.createElement('p');empty.className='empty-state';empty.textContent='No tienes solicitudes ni préstamos activos.';list.append(empty);return}entries.forEach(function(entry){list.append(catalogCard(entry.title,entry.text))})}
+  async function loadCatalog(search){const message=$('#catalog-message');setMessage(message,'Actualizando catálogo…');try{const results=await Promise.all([api(catalogIdentity({action:'catalogo',buscar:search||''})),api(catalogIdentity({action:'catalogoMisSolicitudes'}))]);state.catalogBooks=Array.isArray(results[0].libros)?results[0].libros:[];state.catalogLoans=Array.isArray(results[1].prestamos)?results[1].prestamos:[];state.catalogWaitlist=Array.isArray(results[1].espera)?results[1].espera:[];renderCatalogBooks();renderCatalogRequests();setMessage(message,'Catálogo actualizado.','success')}catch(error){setMessage(message,error.message||'No se pudo cargar el catálogo.','error')}}
+  function renderCatalogAdmin(){const data=state.catalogAdminData;if(!data)return;const books=$('#catalog-admin-books'),loans=$('#catalog-admin-loans'),waitlist=$('#catalog-admin-waitlist');[books,loans,waitlist].forEach(function(list){list.replaceChildren()});(data.libros||[]).forEach(function(book){const card=catalogCard(book.titulo,`${book.autor||'Autor no indicado'} · ${book.disponibles} disponibles de ${book.ejemplares}`);const edit=document.createElement('button');edit.type='button';edit.className='link-button';edit.textContent='Editar';edit.dataset.catalogEdit=String(book.id);card.append(edit);books.append(card)});if(!(data.libros||[]).length)books.append(catalogCard('Sin libros','Agrega el primer libro con el formulario.'));(data.prestamos||[]).forEach(function(loan){const card=catalogCard(`${loan.titulo} · ${loan.profesor_nombre}`,`Estado: ${loan.estado}${loan.vence?` · Vence: ${loan.vence}`:''}`);card.dataset.loanCard='true';card.dataset.loanId=String(loan.id);if(loan.estado==='Pendiente'){const due=document.createElement('input');due.type='date';due.setAttribute('aria-label',`Fecha de devolución para ${loan.titulo}`);due.value=offsetDateString(localDateString(),14);const approve=document.createElement('button');approve.type='button';approve.className='primary';approve.textContent='Aprobar préstamo';approve.dataset.loanState='Prestado';const reject=document.createElement('button');reject.type='button';reject.className='cancel';reject.textContent='Rechazar';reject.dataset.loanState='Rechazado';card.append(due,approve,reject)}else if(loan.estado==='Prestado'){const returned=document.createElement('button');returned.type='button';returned.className='primary';returned.textContent='Registrar devolución';returned.dataset.loanState='Devuelto';card.append(returned)}loans.append(card)});if(!(data.prestamos||[]).length)loans.append(catalogCard('Sin solicitudes','Todavía no hay solicitudes de préstamo.'));(data.espera||[]).forEach(function(entry){waitlist.append(catalogCard(`${entry.titulo} · ${entry.profesor_nombre}`,entry.estado==='Notificado'?'Aviso de disponibilidad enviado.':'En espera.'))});if(!(data.espera||[]).length)waitlist.append(catalogCard('Lista vacía','No hay personas esperando libros.'))}
+  async function openCatalogAdmin(){const key=$('#catalog-admin-key').value;if(!key){setMessage($('#catalog-admin-message'),'Ingresa la clave de encargado.','error');return}setMessage($('#catalog-admin-message'),'Verificando acceso…');try{state.catalogAdminData=await api({action:'catalogoAdmin',clave:key});$('#catalog-admin').hidden=false;renderCatalogAdmin();setMessage($('#catalog-admin-message'),'Catálogo administrativo cargado.','success')}catch(error){$('#catalog-admin').hidden=true;state.catalogAdminData=null;setMessage($('#catalog-admin-message'),error.message||'No se pudo abrir la administración.','error')}}
+  async function refreshCatalogAdmin(){const key=$('#catalog-admin-key').value;state.catalogAdminData=await api({action:'catalogoAdmin',clave:key});renderCatalogAdmin()}
+  async function saveCatalogBook(event){event.preventDefault();const form=event.currentTarget;if(!form.reportValidity())return;setMessage($('#catalog-admin-message'),'Guardando libro…');try{await api({action:'guardarLibroCatalogo',clave:$('#catalog-admin-key').value,id:$('#catalog-book-id').value,titulo:$('#catalog-book-title').value,autor:$('#catalog-book-author').value,categoria:$('#catalog-book-category').value,isbn:$('#catalog-book-isbn').value,ejemplares:Number($('#catalog-book-copies').value)});form.reset();$('#catalog-book-id').value='';$('#catalog-book-copies').value='1';await refreshCatalogAdmin();await loadCatalog($('#catalog-search').value.trim());setMessage($('#catalog-admin-message'),'Libro guardado.','success')}catch(error){setMessage($('#catalog-admin-message'),error.message||'No se pudo guardar el libro.','error')}}
+  async function handleCatalogAdminClick(event){const button=event.target.closest('button');if(!button)return;if(button.dataset.catalogEdit){const book=(state.catalogAdminData.libros||[]).find(function(item){return String(item.id)===button.dataset.catalogEdit});if(!book)return;$('#catalog-book-id').value=book.id;$('#catalog-book-title').value=book.titulo;$('#catalog-book-author').value=book.autor;$('#catalog-book-category').value=book.categoria;$('#catalog-book-isbn').value=book.isbn;$('#catalog-book-copies').value=book.ejemplares;return}if(!button.dataset.loanState)return;const card=button.closest('[data-loan-card]');if(!card)return;const payload={action:'estadoPrestamoCatalogo',clave:$('#catalog-admin-key').value,id:card.dataset.loanId,estado:button.dataset.loanState};if(payload.estado==='Prestado')payload.vence=card.querySelector('input[type="date"]').value;button.disabled=true;setMessage($('#catalog-admin-message'),'Actualizando solicitud…');try{await api(payload);await refreshCatalogAdmin();await loadCatalog($('#catalog-search').value.trim());setMessage($('#catalog-admin-message'),'Solicitud actualizada.','success')}catch(error){button.disabled=false;setMessage($('#catalog-admin-message'),error.message||'No se pudo actualizar la solicitud.','error')}}
   function renderHistory() {
     loadRegisterQueues();
     const container = $("#history-list");
     container.replaceChildren();
     const version=document.createElement("p");version.className="help";version.textContent=APP_VERSION;container.append(version);
     const syncButton=document.createElement("button");syncButton.type="button";syncButton.className="primary";syncButton.textContent="Sincronizar ahora";syncButton.addEventListener("click",()=>synchronizeRegisterQueues());container.append(syncButton);
+    const monthLabel=document.createElement("label");monthLabel.className="field-label";monthLabel.htmlFor="history-month";monthLabel.textContent="Mes del informe";container.append(monthLabel);
+    const monthInput=document.createElement("input");monthInput.type="month";monthInput.id="history-month";monthInput.value=state.reportMonth||localDateString().slice(0,7);state.reportMonth=monthInput.value;container.append(monthInput);
     const csvButton=document.createElement("button");csvButton.type="button";csvButton.className="cancel";csvButton.textContent="Descargar registro CSV";csvButton.addEventListener("click",generarCsvBiblioteca);container.append(csvButton);
     const pdfButton=document.createElement("button");pdfButton.type="button";pdfButton.className="primary";pdfButton.textContent="Descargar registro PDF";pdfButton.addEventListener("click",generarPdfBiblioteca);container.append(pdfButton);
     const reservations = [...state.reservations].sort((a, b) =>
@@ -999,6 +1030,7 @@
       renderBlocks();
       renderCalendar();
       renderHistory();
+      loadCatalog($("#catalog-search").value.trim());
       await loadAvailability();
       setMessage($("#history-message"), "");
       flushOfflineQueue(); refreshTimer = window.setInterval(() => {
@@ -1016,6 +1048,37 @@
   $("#previous-month").addEventListener("click", () => changeMonth(-1));
   $("#next-month").addEventListener("click", () => changeMonth(1));
   $("#refresh-history").addEventListener("click", refreshApp);
+  $("#catalog-search-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    loadCatalog($("#catalog-search").value.trim());
+  });
+  $("#catalog-list").addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-catalog-request]");
+    if (!button) return;
+    button.disabled = true;
+    setMessage($("#catalog-message"), "Enviando solicitud…");
+    try {
+      const result = await api(catalogIdentity({ action: "solicitarLibro", libroId: button.dataset.catalogRequest }));
+      setMessage($("#catalog-message"), result.mensaje || "Solicitud enviada.", "success");
+      await loadCatalog($("#catalog-search").value.trim());
+    } catch (error) {
+      button.disabled = false;
+      setMessage($("#catalog-message"), error.message || "No se pudo enviar la solicitud.", "error");
+    }
+  });
+  $("#catalog-admin-open").addEventListener("click", openCatalogAdmin);
+  $("#catalog-book-form").addEventListener("submit", saveCatalogBook);
+  $("#catalog-book-reset").addEventListener("click", () => {
+    $("#catalog-book-form").reset();
+    $("#catalog-book-id").value = "";
+    $("#catalog-book-copies").value = "1";
+  });
+  $("#catalog-admin").addEventListener("click", handleCatalogAdminClick);
+  document.addEventListener("change", (event) => {
+    if (event.target.id === "history-month" && /^\d{4}-\d{2}$/.test(event.target.value)) {
+      state.reportMonth = event.target.value;
+    }
+  });
   $("#notification-toggle").addEventListener("click", () => {
     const panel = $("#notifications-panel");
     const opening = panel.hidden;

@@ -443,6 +443,46 @@
             <div id="history-list" class="history-list"><p class="empty-state">Cargando reservas…</p></div>
             <p id="history-message" class="message" role="status"></p>
           </section>
+          <section class="panel" id="catalog-panel" aria-labelledby="catalog-heading">
+            <h3 id="catalog-heading">Catálogo de libros</h3>
+            <form id="catalog-search-form" class="field">
+              <label for="catalog-search">Buscar por título, autor, categoría o ISBN</label>
+              <input id="catalog-search" type="search" maxlength="120" placeholder="Ej. cuentos, ciencias">
+              <button class="primary" type="submit">Buscar libros</button>
+            </form>
+            <p id="catalog-message" class="message" role="status"></p>
+            <div id="catalog-list" class="history-list"><p class="empty-state">Cargando catálogo…</p></div>
+            <h4>Mis solicitudes de libros</h4>
+            <div id="catalog-my-requests" class="history-list"><p class="empty-state">Cargando solicitudes…</p></div>
+            <details>
+              <summary>Administración del catálogo</summary>
+              <p class="help">Acceso reservado al encargado. La clave se valida en Apps Script y no se guarda en este teléfono.</p>
+              <div class="field">
+                <label for="catalog-admin-key">Clave de encargado</label>
+                <input id="catalog-admin-key" type="password" autocomplete="current-password">
+                <button id="catalog-admin-open" class="primary" type="button">Abrir administración</button>
+              </div>
+              <p id="catalog-admin-message" class="message" role="status"></p>
+              <div id="catalog-admin" hidden>
+                <form id="catalog-book-form" class="form-grid">
+                  <input id="catalog-book-id" type="hidden">
+                  <div class="field full"><label for="catalog-book-title">Título</label><input id="catalog-book-title" maxlength="160" required></div>
+                  <div class="field"><label for="catalog-book-author">Autor</label><input id="catalog-book-author" maxlength="120"></div>
+                  <div class="field"><label for="catalog-book-category">Categoría</label><input id="catalog-book-category" maxlength="80"></div>
+                  <div class="field"><label for="catalog-book-isbn">ISBN</label><input id="catalog-book-isbn" maxlength="30"></div>
+                  <div class="field"><label for="catalog-book-copies">Ejemplares</label><input id="catalog-book-copies" type="number" min="0" max="10000" step="1" value="1" required></div>
+                  <button class="primary" type="submit">Guardar libro</button>
+                  <button id="catalog-book-reset" type="button" class="link-button">Limpiar formulario</button>
+                </form>
+                <h4>Libros registrados</h4>
+                <div id="catalog-admin-books" class="history-list"></div>
+                <h4>Préstamos y solicitudes</h4>
+                <div id="catalog-admin-loans" class="history-list"></div>
+                <h4>Lista de espera</h4>
+                <div id="catalog-admin-waitlist" class="history-list"></div>
+              </div>
+            </details>
+          </section>
           <section class="panel">
             <h3>Novedades y sugerencias</h3>
             <div id="news-list"><p class="empty-state">Cargando novedades…</p></div>
