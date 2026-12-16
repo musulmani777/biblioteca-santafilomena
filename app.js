@@ -6,7 +6,7 @@
   const PROFILE = "BIBLIOTECA";
   const CANCELLATION_KEY_PREFIX = "biblioteca-cancel-key:";
   const NOTIFICATION_STORAGE_PREFIX = "biblioteca-notifications:";
-  const NOTIFICATION_LIMIT = 50; const OFFLINE_QUEUE_KEY = "biblioteca-offline-requests-v1"; const OFFLINE_DATA_KEY = "biblioteca-offline-data-v1"; const USAGE_QUEUE_KEY_PREFIX = "biblioteca-usos:v1:"; const CLOSURE_QUEUE_KEY_PREFIX = "biblioteca-cierres:v1:"; const APP_VERSION = "Biblioteca 2026-12-16";
+  const NOTIFICATION_LIMIT = 50; const OFFLINE_QUEUE_KEY = "biblioteca-offline-requests-v1"; const OFFLINE_DATA_KEY = "biblioteca-offline-data-v1"; const USAGE_QUEUE_KEY_PREFIX = "biblioteca-usos:v1:"; const CLOSURE_QUEUE_KEY_PREFIX = "biblioteca-cierres:v1:"; const SUGGESTION_QUEUE_KEY = "biblioteca-sugerencias:v1"; const APP_VERSION = "Biblioteca 2026-12-16";
   const API_RESPONSE_TYPE = "biblioteca-api-response";
   const API_TIMEOUT_MS = 30000;
   const MEETING_BLOCK = 9;
@@ -32,7 +32,7 @@
     calendarMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
     occupied: [],
     reservations: [],
-    usages: [], usageQueue: [], closureQueue: [],
+    usages: [], usageQueue: [], closureQueue: [], news: [], suggestions: [],
     holidays: [],
     selectedRoom: false,
     refreshId: 0,
@@ -448,6 +448,7 @@
     syncReservationNotifications(reservations);
     state.usages = Array.isArray(data.usos) ? data.usos : [];
     state.reservations = reservations;
+    cargarNovedadesBiblioteca().then(renderNewsBiblioteca);
     state.holidays = Array.isArray(data.feriados) ? data.feriados : []; cacheOfflineAppData();
   }
 
@@ -802,6 +803,12 @@
   async function registrarCierre(reservation){if(!window.confirm("¿Registrar el cierre de esta reserva?"))return;const estadoSala=window.confirm("¿La sala quedó ordenada y limpia? Selecciona Cancelar si requiere aseo/orden.")?"ordenada":"requiere_aseo";const observacion=window.prompt("Observaciones de la clase (opcional):","")||"";const item={id:String(reservation.id),solicitudId:String(reservation.id),estadoSala,observacion:observacion.trim().slice(0,500)};state.closureQueue=state.closureQueue.filter(x=>x.solicitudId!==item.solicitudId);state.closureQueue.push(item);saveRegisterQueues();renderHistory();if(navigator.onLine)await synchronizeRegisterQueues()}
   function generarCsvBiblioteca(){const rows=[["Fecha","Bloque","Curso/Actividad","Estado","Entrada","Salida","Cierre","Observaciones"]];state.reservations.forEach(r=>{const records=usageRecords(r),entrada=records.find(x=>x.accion==="entrada"),salida=records.find(x=>x.accion==="salida"),cierre=r.cierreDatos||{};rows.push([r.f,r.b,r.curso||r.asig||"",canonicalStatus(r.est),entrada?entrada.hora:"",salida?salida.hora:"",cierre.estadoSala==="requiere_aseo"?"Requiere aseo":cierre.estadoSala==="ordenada"?"Sala ordenada":"",cierre.observacion||""])});const csv="\ufeff"+rows.map(row=>row.map(value=>"\""+String(value??"").replace(/\"/g,"\"\"")+"\"").join(",")).join("\r\n"),blob=new Blob([csv],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="registro-sala-biblioteca.csv";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);setMessage($("#history-message"),"Archivo CSV descargado.","success")}
   function generarPdfBiblioteca(){const win=window.open("","_blank");if(!win){setMessage($("#history-message"),"Permite ventanas emergentes para descargar el PDF.","error");return}const rows=state.reservations.map(reservation=>{const records=usageRecords(reservation),entrada=records.find(x=>x.accion==="entrada"),salida=records.find(x=>x.accion==="salida"),cierre=reservation.cierreDatos||{};const estado=cierre.estadoSala==="requiere_aseo"?"Requiere aseo":cierre.estadoSala==="ordenada"?"Sala ordenada":"Sin cierre";return "<tr><td>"+formatDate(reservation.f)+"</td><td>"+(reservation.curso||"-")+"</td><td>"+canonicalStatus(reservation.est)+"</td><td>"+(entrada?entrada.hora:"Sin marcar")+"</td><td>"+(salida?salida.hora:"Sin marcar")+"</td><td>"+estado+"<br>"+(cierre.observacion||"-")+"</td></tr>"}).join("");win.document.write("<!doctype html><html><head><meta charset='utf-8'><title>Registro Sala de Biblioteca</title><style>body{font:12px Arial;margin:24px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #777;padding:7px;text-align:left}th{background:#f4dbe7}@page{size:A4 landscape;margin:12mm}@media print{body{margin:0}</style></head><body><h1>Registro propio · Sala de Biblioteca</h1><p>Docente: "+state.name+" · Generado: "+new Date().toLocaleString("es-CL")+"</p><p>Elige 'Guardar como PDF' en el diálogo de impresión.</p><table><thead><tr><th>Fecha</th><th>Curso/Actividad</th><th>Estado</th><th>Entrada</th><th>Salida</th><th>Cierre y observaciones</th></tr></thead><tbody>"+rows+"</tbody></table></body></html>");win.document.close();win.focus();setTimeout(()=>win.print(),300)}
+  async function cargarNovedadesBiblioteca(){try{const data=await api({action:'novedades',perfil:PROFILE,nombre:state.firstName,apellido:state.surname});state.news=Array.isArray(data.novedades)?data.novedades:[]}catch(e){state.news=[]}}
+  function cargarSugerenciasBiblioteca(){try{state.suggestions=JSON.parse(localStorage.getItem(SUGGESTION_QUEUE_KEY)||'[]')||[]}catch(e){state.suggestions=[]}}
+  function guardarSugerenciasBiblioteca(){try{localStorage.setItem(SUGGESTION_QUEUE_KEY,JSON.stringify(state.suggestions));return true}catch(e){return false}}
+  async function sincronizarSugerenciasBiblioteca(){if(!navigator.onLine||!state.name||!state.suggestions.length)return;for(const item of [...state.suggestions]){try{await api({action:'sugerencia',mensaje:item.mensaje,nombre:state.firstName,apellido:state.surname,perfil:PROFILE});state.suggestions=state.suggestions.filter(x=>x.id!==item.id);guardarSugerenciasBiblioteca()}catch(e){break}}}
+  async function enviarSugerenciaBiblioteca(){const input=$('#suggestion-text'),mensaje=input&&input.value.trim();if(!mensaje||mensaje.length<3){setMessage($('#news-message'),'Escribe una sugerencia antes de enviarla.','error');return}const item={id:crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random(),mensaje,fecha:new Date().toISOString()};if(navigator.onLine){try{await api({action:'sugerencia',mensaje,nombre:state.firstName,apellido:state.surname,perfil:PROFILE});input.value='';setMessage($('#news-message'),'Sugerencia enviada.','success');await cargarNovedadesBiblioteca();renderNewsBiblioteca();return}catch(e){setMessage($('#news-message'),e.message,'error');return}}state.suggestions.push(item);guardarSugerenciasBiblioteca();input.value='';setMessage($('#news-message'),'Sugerencia guardada offline. Se enviará al reconectar.','success')}
+  function renderNewsBiblioteca(){const list=$('#news-list');if(!list)return;list.replaceChildren();if(!state.news.length){const empty=document.createElement('p');empty.className='empty-state';empty.textContent='Aún no hay novedades publicadas.';list.append(empty)}else state.news.forEach(function(n){const card=document.createElement('article');card.className='reservation';const time=document.createElement('div');time.className='muted';time.textContent=n.fecha||'';const title=document.createElement('h4');title.textContent=n.titulo||'Actualización';const text=document.createElement('p');text.textContent=n.mensaje||'';card.append(time,title,text);list.append(card)})}
   function renderHistory() {
     loadRegisterQueues();
     const container = $("#history-list");
@@ -1020,6 +1027,7 @@
     if (!$("#notifications-panel").contains(event.target)
       && !$("#notification-toggle").contains(event.target)) closeNotifications();
   });
+  const sendSuggestion=$('#send-suggestion');if(sendSuggestion)sendSuggestion.addEventListener('click',enviarSugerenciaBiblioteca);
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") closeNotifications();
   });
@@ -1157,7 +1165,8 @@
   window.addEventListener("focus", () => {
     if (!appShell.hidden && state.name) refreshApp();
   });
-  window.addEventListener("online", () => { updateOfflineStatus(); flushOfflineQueue(); loadRegisterQueues(); synchronizeRegisterQueues(); }); window.addEventListener("offline", updateOfflineStatus); if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", (event) => { if (event.data && event.data.type === "BIBLIOTECA_FLUSH_OFFLINE_QUEUE") flushOfflineQueue(); }); updateOfflineStatus(); if ("serviceWorker" in navigator && location.protocol !== "file:") {
+  window.addEventListener("online", () => { updateOfflineStatus(); flushOfflineQueue(); loadRegisterQueues(); synchronizeRegisterQueues(); cargarSugerenciasBiblioteca(); sincronizarSugerenciasBiblioteca(); cargarNovedadesBiblioteca().then(renderNewsBiblioteca); }); window.addEventListener("offline", updateOfflineStatus); if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", (event) => { if (event.data && event.data.type === "BIBLIOTECA_FLUSH_OFFLINE_QUEUE") flushOfflineQueue(); }); cargarSugerenciasBiblioteca();cargarNovedadesBiblioteca().then(renderNewsBiblioteca);
+  updateOfflineStatus(); if ("serviceWorker" in navigator && location.protocol !== "file:") {
     window.addEventListener("load", () => {
       navigator.serviceWorker.register("./sw.js")
         .catch((error) => console.error("No se pudo registrar la aplicación instalable:", error));
